@@ -3,6 +3,10 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 anything may change.
 
+## 0.1.1
+
+- Chromium now starts with its sandbox on. `--no-sandbox` is used only when `OUTLOOK_WEB_MCP_NO_SANDBOX=1` is set.
+
 ## 0.1.0
 
 First public version.

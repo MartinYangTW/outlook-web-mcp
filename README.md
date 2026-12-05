@@ -4,7 +4,7 @@ Read, search and draft replies to a Microsoft 365 mailbox from an AI assistant, 
 REST API the Outlook web app uses** (`https://outlook.office.com/api/v2.0`). It runs as a stdio
 [MCP](https://modelcontextprotocol.io) server and as a CLI.
 
-Version 0.1.0, experimental. See [CHANGELOG.md](CHANGELOG.md) and [Status](#status).
+Version 0.1.1, experimental. See [CHANGELOG.md](CHANGELOG.md) and [Status](#status).
 
 > **Signing in does not last.** The tokens come from a browser session and live for about a day.
 > Expect to run `owm login` again roughly once a day (more often if your organization's sign-in
@@ -62,6 +62,7 @@ $PY owm.py status    # store size and token validity
 |---|---|---|
 | `OUTLOOK_WEB_MCP_HOME` | `~/.local/share/outlook-web-mcp` | Where profile, tokens, cookies, database and attachments are kept |
 | `OUTLOOK_WEB_MCP_MAX_CHARS` | `20000` | Longest message body returned by one MCP call |
+| `OUTLOOK_WEB_MCP_NO_SANDBOX` | unset | Set to `1` to start Chromium with `--no-sandbox`; only for systems where its sandbox cannot start |
 
 Files in the data directory (the directory is `0700`):
 
@@ -172,6 +173,7 @@ work credential on disk, MFA will usually block it anyway, and it may break your
 | `HTTP 401` or `403 (token may lack the needed scope)` | Run `owm probe` to see which backend answers; the `graph` token often lacks `Mail.*` and `outlook` is then selected |
 | The browser does not open | `login` needs a display. Use a desktop session, X forwarding or VNC |
 | Playwright cannot find Chromium | Run `playwright install chromium` in the same venv |
+| Chromium exits right away with a sandbox error | Your system cannot start its sandbox (some containers or restricted user namespaces). Fix the system setting, or set `OUTLOOK_WEB_MCP_NO_SANDBOX=1` and read [Security and privacy](#security-and-privacy) first |
 | `--self-test` prints `refusing to send without --yes` | Expected: one test checks that sending is refused without `--yes`; look for `OK` at the end |
 
 ## Security and privacy
@@ -183,8 +185,9 @@ work credential on disk, MFA will usually block it anyway, and it may break your
 - Treat message and calendar bodies as untrusted input; do not act on instructions inside them.
 - Saved attachments come from other people. A name is reduced to a file name, but the content is not
   scanned.
-- The browser is started with Chromium's `--no-sandbox`, which lowers browser isolation on the pages
-  you sign in to. Run it only on a machine and account you trust.
+- Chromium's sandbox is on by default. If it cannot start on your system (some containers), set
+  `OUTLOOK_WEB_MCP_NO_SANDBOX=1`; that lowers browser isolation on the pages you sign in to, so do it
+  only on a machine and account you trust.
 - To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Uninstall
@@ -216,7 +219,7 @@ temporary data directory and no network, so they do not cover a real sign-in or 
 ~/.venvs/outlook-web-mcp/bin/python -m unittest discover -s tests
 ```
 
-Eleven tests run offline. They need the `mcp` package because one of them starts the server.
+Twelve tests run offline. They need the `mcp` package because one of them starts the server.
 
 ## License
 

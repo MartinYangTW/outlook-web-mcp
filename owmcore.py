@@ -22,7 +22,7 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 HOME = Path(os.environ.get("OUTLOOK_WEB_MCP_HOME", Path.home() / ".local/share/outlook-web-mcp"))
 DB_PATH = HOME / "mail.db"

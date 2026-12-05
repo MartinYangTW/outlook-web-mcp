@@ -131,6 +131,21 @@ class T(unittest.TestCase):
         self.assertFalse(oc.log_keepalive_history())  # at most once per window
         self.assertEqual(len((oc.HOME / "logs" / "keepalive-history.log").read_text().splitlines()), 1)
 
+    def test_browser_sandbox_is_on_unless_opted_out(self):
+        import session
+        old = os.environ.pop("OUTLOOK_WEB_MCP_NO_SANDBOX", None)
+        try:
+            self.assertEqual(session._browser_args(), [])
+            for v in ("1", "true", "YES"):
+                os.environ["OUTLOOK_WEB_MCP_NO_SANDBOX"] = v
+                self.assertEqual(session._browser_args(), ["--no-sandbox"])
+            os.environ["OUTLOOK_WEB_MCP_NO_SANDBOX"] = "0"
+            self.assertEqual(session._browser_args(), [])
+        finally:
+            os.environ.pop("OUTLOOK_WEB_MCP_NO_SANDBOX", None)
+            if old is not None:
+                os.environ["OUTLOOK_WEB_MCP_NO_SANDBOX"] = old
+
     def test_send_draft_requires_yes(self):
         import owm
         sent = []

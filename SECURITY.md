@@ -29,7 +29,7 @@ delete the data directory and sign in again.
 
 ## Known limits
 
-- The browser is started with `--no-sandbox`, which lowers browser isolation.
+- Chromium's sandbox is on by default. `OUTLOOK_WEB_MCP_NO_SANDBOX=1` turns it off for systems where it cannot start, which lowers browser isolation.
 - Saved attachments are written to disk without scanning.
 - It relies on an undocumented web API and on a browser-session token, which may conflict with your
   organization's policy. Check before using it on a work account.

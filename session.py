@@ -23,10 +23,16 @@ def _chrome() -> str | None:
     return found[-1] if found else None
 
 
+def _browser_args() -> list[str]:
+    """Chromium's sandbox stays on. Set OUTLOOK_WEB_MCP_NO_SANDBOX=1 only where it cannot start
+    (for example some containers); that lowers browser isolation on the pages you sign in to."""
+    return ["--no-sandbox"] if os.environ.get("OUTLOOK_WEB_MCP_NO_SANDBOX", "").lower() in ("1", "true", "yes") else []
+
+
 def _ctx(p, headless: bool):
     oc.ensure_dirs()
     ctx = p.chromium.launch_persistent_context(
-        str(oc.PROFILE), headless=headless, args=["--no-sandbox"], executable_path=_chrome(),
+        str(oc.PROFILE), headless=headless, args=_browser_args(), executable_path=_chrome(),
         viewport={"width": 1280, "height": 900})
     try:  # session cookies die with the browser, so restore the ones we saved last time
         ctx.add_cookies(json.loads(oc.COOKIES.read_text()))
