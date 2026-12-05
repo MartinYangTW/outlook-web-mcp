@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "outlook-web-mcp": {
+      "command": "/absolute/path/to/.venv/bin/python",
+      "args": ["/absolute/path/to/outlook-web-mcp/server.py"]
+    }
+  }
+}

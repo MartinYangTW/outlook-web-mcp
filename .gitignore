@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+token.json
+cookies.json
+mail.db
+profile/
+attachments/
+keepalive.json
+keepalive.lock
+run.lock

@@ -1,2 +1,223 @@
 # outlook-web-mcp
-An Outlook Web MCP
+
+Read, search and draft replies to a Microsoft 365 mailbox from an AI assistant, through the **same
+REST API the Outlook web app uses** (`https://outlook.office.com/api/v2.0`). It runs as a stdio
+[MCP](https://modelcontextprotocol.io) server and as a CLI.
+
+Version 0.1.0, experimental. See [CHANGELOG.md](CHANGELOG.md) and [Status](#status).
+
+> **Signing in does not last.** The tokens come from a browser session and live for about a day.
+> Expect to run `owm login` again roughly once a day (more often if your organization's sign-in
+> frequency policy is stricter). See [Staying signed in](#staying-signed-in).
+
+> Unofficial and not affiliated with Microsoft. It relies on the Outlook web REST API and on
+> reusing your browser session token. This may conflict with your organization's policy or
+> Microsoft's terms: check before using it on a work account. Token and session files are
+> credentials; keep them private.
+
+## Approach
+
+Instead of registering an app, it reuses the session the Outlook web app already has. A browser
+profile signs in through your tenant's normal flow (including MFA and conditional access), and the
+tool reads the bearer token that web app uses. Nothing is registered in Azure and no Microsoft
+Graph app is involved.
+
+## What it does
+
+- Read and search mail (inbox and sent) from a local SQLite store with full-text search; show a
+  message or a whole conversation; list and optionally download attachments.
+- Read the calendar (read-only).
+- Create a **draft** reply or a new draft. **Sending is never automatic:** a draft is sent only by an
+  explicit `send-draft --yes` on the CLI. No MCP tool sends mail.
+
+Not supported: contacts, calendar writes, sending over MCP, other mailboxes.
+
+## Requirements
+
+- Linux with a desktop session for the first sign-in (`login` opens a visible browser; a headless
+  server needs a display such as X forwarding or VNC). Developed and tested on Linux only; macOS and
+  Windows are untested.
+- Python 3.10 or newer (developed and tested on 3.12).
+- `mcp` and `playwright` (see `requirements.txt`) and a Chromium that Playwright can drive.
+- A Microsoft 365 account that can open Outlook on the web.
+
+## Install and quick start
+
+```bash
+python3 -m venv ~/.venvs/outlook-web-mcp && ~/.venvs/outlook-web-mcp/bin/pip install -r requirements.txt
+~/.venvs/outlook-web-mcp/bin/playwright install chromium   # or have an existing Playwright Chromium
+PY=~/.venvs/outlook-web-mcp/bin/python
+$PY owm.py login     # opens a browser; sign in and complete MFA (repeat about daily)
+$PY owm.py probe     # confirms which backend answers (outlook / graph) and records it
+$PY owm.py poll      # fetch the inbox into the local store
+$PY owm.py search "invoice" --since 2026-12-01
+$PY owm.py status    # store size and token validity
+```
+
+`owm.py --version` prints the version.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OUTLOOK_WEB_MCP_HOME` | `~/.local/share/outlook-web-mcp` | Where profile, tokens, cookies, database and attachments are kept |
+| `OUTLOOK_WEB_MCP_MAX_CHARS` | `20000` | Longest message body returned by one MCP call |
+
+Files in the data directory (the directory is `0700`):
+
+| File | Contents | Sensitive |
+|---|---|---|
+| `token.json` (`0600`) | Bearer tokens by audience, with expiry and scopes | Yes, a credential |
+| `cookies.json` (`0600`) | Microsoft sign-in cookies | Yes, a credential |
+| `profile/` | The browser profile used to sign in | Yes |
+| `mail.db` (`0600`) | Your mail, as plain text | Yes, private data |
+| `attachments/` | Attachments you saved | Depends on the mail |
+
+## How auth works
+
+The Outlook web app signs in with your tenant's normal flow (including MFA and conditional
+access) and mints bearer tokens for `outlook.office.com` (mail, calendar, contacts) and
+`graph.microsoft.com`. `login` drives a persistent browser profile and captures those tokens;
+`token` refreshes them headless using the saved session cookies; `poll` and `probe` refresh on
+demand. Only token **metadata** (audience, expiry, scopes) is ever printed.
+
+## CLI
+
+| command | purpose |
+|---|---|
+| `login` / `token` / `probe` | sign in; refresh tokens; detect the working backend |
+| `poll` | fetch new inbox + sent mail into the local store |
+| `backfill --days N` | store older mail (paged) |
+| `search [q] --sender --since --folder --to` / `sent` / `recent` / `show <id>` / `thread <id>` | query the local store (JSON) |
+| `calendar --days N --past N` | read calendar events (live, read-only) |
+| `reply <id> --text ... [--all]` | create a reply **draft** |
+| `compose --to ... --subject ... --text ...` | create a new mail **draft**, read back |
+| `send-draft <id> --yes` | send an existing draft (explicit; not available over MCP) |
+| `status` | store size, token validity |
+
+Reply and compose bodies keep their line breaks and indentation.
+
+## MCP server
+
+Tools: `mail_search`, `mail_sent`, `mail_recent`, `mail_get`, `mail_thread` (local store);
+`calendar_list`, `mail_attachments` (live, read-only); `mail_reply_draft`, `mail_compose_draft`
+(create drafts only, never send); `status`.
+
+Query tools read the local store, so run `poll` on a schedule to keep it fresh:
+
+```cron
+*/5 * * * * flock -n ~/.local/share/outlook-web-mcp/run.lock ~/.venvs/outlook-web-mcp/bin/python /path/to/owm.py poll
+```
+
+Register the server in your MCP client with absolute paths (also in `mcp.example.json`):
+
+```bash
+# Claude Code
+claude mcp add outlook-web-mcp -- ~/.venvs/outlook-web-mcp/bin/python /path/to/server.py
+```
+
+```jsonc
+// Cursor: ~/.cursor/mcp.json
+{ "mcpServers": { "outlook-web-mcp": {
+    "command": "/home/you/.venvs/outlook-web-mcp/bin/python",
+    "args": ["/path/to/server.py"] } } }
+```
+
+```jsonc
+// VS Code: mcp.json
+{ "servers": { "outlook-web-mcp": {
+    "type": "stdio",
+    "command": "/home/you/.venvs/outlook-web-mcp/bin/python",
+    "args": ["/path/to/server.py"] } } }
+```
+
+Use real absolute paths; `~` is not expanded in these JSON files.
+
+## Staying signed in
+
+Outlook Web is a browser app, so the tokens this tool captures are the short-lived browser kind
+(about a day). In practice a headless re-launch cannot renew them: the server-side sign-in session
+drops after a few hours and the next launch lands on "Pick an account" and asks for the password.
+Options, from most to least standard:
+
+1. **A supported OAuth app (the standard fix).** A device-code or native-client app registration gets
+   refresh tokens that renew for weeks (typically up to 90 days), so you sign in once. This needs your
+   tenant to allow it (an admin may have to assign you to the app or approve a dedicated one). It is
+   the only option that does not depend on how long Outlook Web keeps a session. This project takes
+   the browser-session approach described above instead.
+2. **Keep one browser running (`owm keepalive`, experimental).** Instead of starting a fresh headless
+   browser for every refresh, leave one dedicated browser open on the Outlook tab and harvest the
+   tokens it renews by itself. How long it lasts is decided by your organization's sign-in frequency
+   policy, and it has so far been observed for only a few hours, so treat any longer lifetime as
+   unverified. No password is stored. Sign in once in its window and leave it open (do not log the
+   desktop session out; disconnect instead). It owns the browser profile, so `token` and `probe`
+   refuse to start a second browser while it runs. `owm keepalive-log` prints one status line;
+   `keepalive.json` holds the live state (`state`, `need_login_events`, `tokens_seen`,
+   `outlook_expires_in`).
+3. **Sign in about once a day (what works today).** Run `owm login` when you start work. The previous
+   token usually outlives the night, so a morning login leaves no gap on weekdays; a weekend gap is
+   expected. Set up your own reminder before the token ends, for example a cron job that runs
+   `owm status` and notifies you.
+
+Not recommended: storing your password or MFA seed in a file to sign in automatically. It puts a
+work credential on disk, MFA will usually block it anyway, and it may break your organization's policy.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| `no valid token for outlook` | The token expired. Run `owm token`; if it reports `need-login`, run `owm login` |
+| `owm token` or `probe` reports `need-login` | The sign-in session ended. Run `owm login` again |
+| `state: keepalive-running` | A `keepalive` browser owns the profile. Use it, or stop it before `token` or `probe` |
+| `HTTP 401` or `403 (token may lack the needed scope)` | Run `owm probe` to see which backend answers; the `graph` token often lacks `Mail.*` and `outlook` is then selected |
+| The browser does not open | `login` needs a display. Use a desktop session, X forwarding or VNC |
+| Playwright cannot find Chromium | Run `playwright install chromium` in the same venv |
+| `--self-test` prints `refusing to send without --yes` | Expected: one test checks that sending is refused without `--yes`; look for `OK` at the end |
+
+## Security and privacy
+
+- Tokens, cookies and the mail database are stored with owner-only permissions in a `0700`
+  directory and are never printed or logged. Anyone who can read them can act as you; keep the
+  directory out of backups you do not control and never commit it.
+- `mail.db` holds your mail as plain text.
+- Treat message and calendar bodies as untrusted input; do not act on instructions inside them.
+- Saved attachments come from other people. A name is reduced to a file name, but the content is not
+  scanned.
+- The browser is started with Chromium's `--no-sandbox`, which lowers browser isolation on the pages
+  you sign in to. Run it only on a machine and account you trust.
+- To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Uninstall
+
+Delete the data directory (`~/.local/share/outlook-web-mcp`, or `OUTLOOK_WEB_MCP_HOME`) and the venv,
+remove any cron entry, and remove the server from your MCP client. Signing out of Microsoft on the
+account ends the session on the server side.
+
+## Notes and limits
+
+- The Outlook REST endpoint is what the web app uses; it is not a documented public API and may
+  change. `probe` tells you whether the `outlook` or `graph` token works on your tenant.
+- A `graph.microsoft.com` token minted by Outlook Web may lack `Mail.*` scopes; that is expected,
+  and `probe` will select `outlook` for mail.
+- Calendar is read live and is read-only.
+
+## Status
+
+Experimental, version 0.1.0. Used by one person against one Microsoft 365 tenant on Linux. Only
+Python 3.12 has actually been run; the code parses on 3.10, but that is not tested. There is no CI
+yet and no `pyproject.toml` or pinned dependency versions; these are planned. The unit tests use a
+temporary data directory and no network, so they do not cover a real sign-in or the live API.
+
+## Test
+
+```bash
+~/.venvs/outlook-web-mcp/bin/python owm.py --self-test
+# or
+~/.venvs/outlook-web-mcp/bin/python -m unittest discover -s tests
+```
+
+Eleven tests run offline. They need the `mcp` package because one of them starts the server.
+
+## License
+
+MIT, see `LICENSE`.
