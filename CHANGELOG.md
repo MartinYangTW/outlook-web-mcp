@@ -12,6 +12,10 @@ Documentation only.
   the files). Native Windows is documented as unsupported (use WSL2).
 - The security notes now name everyone who administers the machine or the layer under it (hypervisor, cloud
   or container host, backup and snapshot systems), not only root.
+- A `Dockerfile` and `docker/entrypoint.sh`: the image bundles Chromium and a virtual desktop (Xvfb, x11vnc,
+  noVNC) so the first sign-in works on a machine with no display, and runs as a non-root user with no
+  capabilities and a read-only root filesystem. Commands: `login`, `keepalive`, `desktop`, `mcp`, `serve`,
+  `shell`, or any `owm.py` command. A new "Docker" section describes it. CI builds the image and runs it with the hardening flags.
 - Corrected the version in the Status section and added the observed `keepalive` lifetime as one sample.
 
 ## 0.1.3

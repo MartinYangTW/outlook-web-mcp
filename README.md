@@ -55,6 +55,7 @@ Python runs. Only the interactive sign-in needs a browser window.
 | Remote Linux over SSH, from Windows, macOS or Linux | Works | X11 forwarding | Not with X11 forwarding: the browser ends when the connection drops |
 | Windows 10 or 11 through WSL2 (WSLg) | Expected to work like Linux; not tested | The browser window appears on the Windows desktop; not tested | Not tested |
 | macOS | Not tested | Not tested | Not tested |
+| Docker (any host with Docker) | Works; see [Docker](#docker) | A browser on your own computer, through the image's virtual desktop and an SSH tunnel | Works in the image's virtual desktop |
 | Native Windows | **Not supported**: `token`, `probe` and `keepalive` use POSIX file locks (`fcntl`). Use WSL2 | | |
 
 What the author has verified: Ubuntu 22.04 (Python 3.10) and a current Ubuntu release (Ubuntu 26.04); a
@@ -67,18 +68,20 @@ Microsoft 365 tenant. CI runs only the offline unit tests.
 `login` and `keepalive` open a real browser window, because you must type your password and complete MFA.
 The window can be on any display the machine can reach:
 
-1. **X11 forwarding.** Connect with `ssh -X host` from a machine that runs an X server: Linux desktops have
+1. **The Docker image** has a virtual desktop built in and shows it in a browser: see [Docker](#docker). This
+   needs nothing on your side but a browser (and an SSH tunnel if Docker runs elsewhere).
+2. **X11 forwarding.** Connect with `ssh -X host` from a machine that runs an X server: Linux desktops have
    one, on macOS install XQuartz, on Windows use an X server such as MobaXterm (built in) or VcXsrv. Run
    `owm.py login` in that session. The window appears on your own screen and closes itself once the sign-in
    is captured; keep the SSH connection open until then. The host needs `xauth` and `X11Forwarding yes` in
    its `sshd_config`. Verified from a Linux desktop; the Windows and macOS X servers should behave the same
    way here but were not tested.
-2. **A virtual desktop on the machine** (Xvfb plus a VNC server). Start it on the machine, bind the VNC
+3. **A virtual desktop on the machine** (Xvfb plus a VNC server). The Docker image is a ready-made version of this. Start it on the machine, bind the VNC
    server to localhost only, tunnel to it with `ssh -L`, connect a VNC viewer and run
    `DISPLAY=:99 owm.py login` there (use your own display number). This is how to keep `keepalive` running
    after you disconnect. Not tested by the author; keep the VNC server on localhost behind the tunnel, or
    give it a password.
-3. **Sign in on another machine and copy the files.** Run `owm.py login` where a window is available, then
+4. **Sign in on another machine and copy the files.** Run `owm.py login` where a window is available, then
    copy `token.json` and `cookies.json` from the data directory to the same place on the target machine
    (not `profile/`) and `chmod 600` them. `poll`, search and MCP then work for as long as the token lasts,
    about a day, and `owm.py token` can renew it headlessly while the sign-in session is alive. Not tested
@@ -101,6 +104,75 @@ $PY owm.py status    # store size and token validity
 ```
 
 `owm.py --version` prints the version.
+
+## Docker
+
+The image bundles Python, Chromium and a **virtual desktop** (Xvfb, x11vnc and noVNC). The one step that needs
+a browser window, signing in, therefore works on a machine with no display: the container prints a URL and
+a one-time password, and you open that URL in any browser on your own computer. The container also keeps
+the tool and its Chromium away from the rest of the machine.
+
+Build it (about 1.7 GB; there is no published image yet):
+
+```bash
+git clone https://github.com/MartinYangTW/outlook-web-mcp.git && cd outlook-web-mcp
+docker build -t outlook-web-mcp .
+```
+
+The flags below keep the container locked down; `--shm-size 1g` is needed because Chromium crashes with
+Docker's default 64 MB of shared memory. Put them in a variable once:
+
+```bash
+OWM="docker run --rm -i --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --shm-size 1g -v owm-data:/data"
+```
+
+**Sign in** (publish the desktop on `127.0.0.1` only):
+
+```bash
+$OWM -t -p 127.0.0.1:6080:6080 outlook-web-mcp login
+```
+
+It prints something like `Open http://localhost:6080/vnc.html?autoconnect=1 (password: ...)`. Open it in a
+browser, sign in and complete MFA; the container exits when the sign-in is captured and the data stays in the
+`owm-data` volume. If Docker runs on another machine, first forward the port from your own computer with
+`ssh -L 6080:localhost:6080 that-machine` (Windows 10 and 11 have `ssh` in PowerShell), then open the same
+`localhost` URL. With Docker Desktop on your own computer no tunnel is needed.
+
+**Use it:**
+
+```bash
+$OWM outlook-web-mcp poll
+$OWM outlook-web-mcp search "invoice" --since 2026-12-01
+$OWM outlook-web-mcp status
+```
+
+Any `owm.py` command works. `serve` polls every 5 minutes (`OWM_POLL_INTERVAL` seconds) and `keepalive` keeps
+a browser signed in on the virtual desktop (run it with `-d -p 127.0.0.1:6080:6080`, read the URL with
+`docker logs`, and sign in once). For an MCP client, run the server on stdin and stdout:
+
+```json
+{ "mcpServers": { "outlook-web-mcp": {
+    "command": "docker",
+    "args": ["run", "-i", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+             "--read-only", "--tmpfs", "/tmp", "--shm-size", "1g", "-v", "owm-data:/data",
+             "outlook-web-mcp", "mcp"] } } }
+```
+
+Notes:
+
+- Chromium's own sandbox needs privileges that this hardened container does not have, so the image sets
+  `OUTLOOK_WEB_MCP_NO_SANDBOX=1`. The container is the isolation instead: it runs as a non-root user, with
+  no capabilities, a read-only root filesystem and `no-new-privileges`. Do not weaken those flags.
+- The mail database and sign-in live in the volume as plain text, like anywhere else: see
+  [Security and privacy](#security-and-privacy). A container does not hide them from whoever administers the
+  Docker host. `docker volume rm owm-data` deletes everything; add `-e OUTLOOK_WEB_MCP_KEEP_DAYS=90` to keep
+  less.
+- Never publish port 6080 on anything but `127.0.0.1`. The desktop password is random per start; set
+  `OWM_VNC_PASSWORD` to choose one. To use a folder instead of a volume, make it writable for uid 1000.
+- Verified: build and run on Ubuntu 22.04 with Docker 29 (the old builder, no buildx), the hardening flags
+  above, noVNC reached through an SSH tunnel, Chromium showing the Microsoft sign-in page on the virtual
+  desktop, and the MCP server over stdio with `docker run -i`. Not verified: a complete sign-in inside the
+  container, Docker Desktop on Windows or macOS, and arm64.
 
 ## Configuration
 

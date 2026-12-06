@@ -22,6 +22,14 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests
 
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t outlook-web-mcp .
+      - run: docker run --rm outlook-web-mcp --version
+      - run: docker run --rm --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --shm-size 1g outlook-web-mcp status
+
   lint:
     runs-on: ubuntu-latest
     steps:

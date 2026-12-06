@@ -1,0 +1,12 @@
+.git
+.github
+__pycache__
+*.pyc
+.venv
+tests
+requirements-dev.txt
+ruff.toml
+mcp.example.json
+CHANGELOG.md
+README.md
+SECURITY.md
