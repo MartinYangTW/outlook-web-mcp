@@ -3,6 +3,17 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 anything may change.
 
+## Unreleased
+
+Documentation only.
+
+- New sections "Where it runs" (what works in which environment, and what the author has and has not tried)
+  and "Signing in without a display" (X11 forwarding, a virtual desktop, signing in elsewhere and copying
+  the files). Native Windows is documented as unsupported (use WSL2).
+- The security notes now name everyone who administers the machine or the layer under it (hypervisor, cloud
+  or container host, backup and snapshot systems), not only root.
+- Corrected the version in the Status section and added the observed `keepalive` lifetime as one sample.
+
 ## 0.1.3
 
 - `OUTLOOK_WEB_MCP_KEEP_DAYS` turns on automatic retention: `poll` deletes mail (with its search index

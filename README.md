@@ -4,7 +4,7 @@ Read, search and draft replies to a Microsoft 365 mailbox from an AI assistant, 
 REST API the Outlook web app uses** (`https://outlook.office.com/api/v2.0`). It runs as a stdio
 [MCP](https://modelcontextprotocol.io) server and as a CLI.
 
-Version 0.1.2, experimental. See [CHANGELOG.md](CHANGELOG.md) and [Status](#status).
+Version 0.1.3, experimental. See [CHANGELOG.md](CHANGELOG.md) and [Status](#status).
 
 > **Signing in does not last.** The tokens come from a browser session and live for about a day.
 > Expect to run `owm login` again roughly once a day (more often if your organization's sign-in
@@ -36,12 +36,56 @@ Not supported: contacts, calendar writes, sending over MCP, other mailboxes.
 
 ## Requirements
 
-- Linux with a desktop session for the first sign-in (`login` opens a visible browser; a headless
-  server needs a display such as X forwarding or VNC). Developed and tested on Linux only; macOS and
-  Windows are untested.
-- Python 3.10 or newer (developed and tested on 3.12).
-- `mcp` and `playwright` (see `requirements.txt`) and a Chromium that Playwright can drive.
+- Python 3.10 or newer. CI runs the unit tests on 3.10 to 3.13.
+- `mcp` and `playwright` (see `requirements.txt`) and a Chromium that Playwright can drive
+  (`playwright install chromium`; about 700 MB, because Playwright also fetches a headless shell).
 - A Microsoft 365 account that can open Outlook on the web.
+- For the **first sign-in**, and every later one, a display the browser window can appear on.
+  Everything else runs without one. See [Where it runs](#where-it-runs).
+
+## Where it runs
+
+Reading, searching, drafting and the MCP server are plain HTTPS calls with a token, so they work wherever
+Python runs. Only the interactive sign-in needs a browser window.
+
+| Environment | Install, `poll`, search, MCP, `token` | First sign-in (`login`) | `keepalive` |
+|---|---|---|---|
+| Linux desktop | Works | Works | Works |
+| Linux server, VM or container without a display | Works. Headless Chromium needs the usual system libraries (`playwright install-deps` installs them) | Needs one of the options in [Signing in without a display](#signing-in-without-a-display) | Needs a virtual desktop |
+| Remote Linux over SSH, from Windows, macOS or Linux | Works | X11 forwarding | Not with X11 forwarding: the browser ends when the connection drops |
+| Windows 10 or 11 through WSL2 (WSLg) | Expected to work like Linux; not tested | The browser window appears on the Windows desktop; not tested | Not tested |
+| macOS | Not tested | Not tested | Not tested |
+| Native Windows | **Not supported**: `token`, `probe` and `keepalive` use POSIX file locks (`fcntl`). Use WSL2 | | |
+
+What the author has verified: Ubuntu 22.04 (Python 3.10) and a current Ubuntu release (Ubuntu 26.04); a
+clean install from GitHub in a throwaway directory, including the unit tests and a headless Chromium start
+without a display; a headed Chromium forwarded over X11 from a Linux desktop; and a real mailbox on one
+Microsoft 365 tenant. CI runs only the offline unit tests.
+
+## Signing in without a display
+
+`login` and `keepalive` open a real browser window, because you must type your password and complete MFA.
+The window can be on any display the machine can reach:
+
+1. **X11 forwarding.** Connect with `ssh -X host` from a machine that runs an X server: Linux desktops have
+   one, on macOS install XQuartz, on Windows use an X server such as MobaXterm (built in) or VcXsrv. Run
+   `owm.py login` in that session. The window appears on your own screen and closes itself once the sign-in
+   is captured; keep the SSH connection open until then. The host needs `xauth` and `X11Forwarding yes` in
+   its `sshd_config`. Verified from a Linux desktop; the Windows and macOS X servers should behave the same
+   way here but were not tested.
+2. **A virtual desktop on the machine** (Xvfb plus a VNC server). Start it on the machine, bind the VNC
+   server to localhost only, tunnel to it with `ssh -L`, connect a VNC viewer and run
+   `DISPLAY=:99 owm.py login` there (use your own display number). This is how to keep `keepalive` running
+   after you disconnect. Not tested by the author; keep the VNC server on localhost behind the tunnel, or
+   give it a password.
+3. **Sign in on another machine and copy the files.** Run `owm.py login` where a window is available, then
+   copy `token.json` and `cookies.json` from the data directory to the same place on the target machine
+   (not `profile/`) and `chmod 600` them. `poll`, search and MCP then work for as long as the token lasts,
+   about a day, and `owm.py token` can renew it headlessly while the sign-in session is alive. Not tested
+   by the author, and an organization's conditional-access policy may refuse a session that moves to
+   another device or network.
+
+There is no fully headless sign-in: the password and the MFA step need a person.
 
 ## Install and quick start
 
@@ -49,7 +93,7 @@ Not supported: contacts, calendar writes, sending over MCP, other mailboxes.
 python3 -m venv ~/.venvs/outlook-web-mcp && ~/.venvs/outlook-web-mcp/bin/pip install -r requirements.txt
 ~/.venvs/outlook-web-mcp/bin/playwright install chromium   # or have an existing Playwright Chromium
 PY=~/.venvs/outlook-web-mcp/bin/python
-$PY owm.py login     # opens a browser; sign in and complete MFA (repeat about daily)
+$PY owm.py login     # opens a browser window; sign in and complete MFA (repeat about daily; no display? see below)
 $PY owm.py probe     # confirms which backend answers (outlook / graph) and records it
 $PY owm.py poll      # fetch the inbox into the local store
 $PY owm.py search "invoice" --since 2026-12-01
@@ -154,9 +198,12 @@ Options, from most to least standard:
 2. **Keep one browser running (`owm keepalive`, experimental).** Instead of starting a fresh headless
    browser for every refresh, leave one dedicated browser open on the Outlook tab and harvest the
    tokens it renews by itself. How long it lasts is decided by your organization's sign-in frequency
-   policy, and it has so far been observed for only a few hours, so treat any longer lifetime as
-   unverified. No password is stored. Sign in once in its window and leave it open (do not log the
-   desktop session out; disconnect instead). It owns the browser profile, so `token` and `probe`
+   policy. In the author's tenant one run stayed signed in for more than 28 hours on a single sign-in and was
+   still running when this was written, but that is one sample: treat any lifetime as unverified for yours.
+   No password is stored. Sign in once in its window and leave it open (do not log the desktop session out;
+   disconnect instead). It needs a display that stays up: a desktop session, or a virtual desktop (see
+   [Signing in without a display](#signing-in-without-a-display)); with X11 forwarding it ends when the
+   connection drops. It owns the browser profile, so `token` and `probe`
    refuse to start a second browser while it runs. `owm keepalive-log` prints one status line;
    `keepalive.json` holds the live state (`state`, `need_login_events`, `tokens_seen`,
    `outlook_expires_in`).
@@ -176,7 +223,8 @@ work credential on disk, MFA will usually block it anyway, and it may break your
 | `owm token` or `probe` reports `need-login` | The sign-in session ended. Run `owm login` again |
 | `state: keepalive-running` | A `keepalive` browser owns the profile. Use it, or stop it before `token` or `probe` |
 | `HTTP 401` or `403 (token may lack the needed scope)` | Run `owm probe` to see which backend answers; the `graph` token often lacks `Mail.*` and `outlook` is then selected |
-| The browser does not open | `login` needs a display. Use a desktop session, X forwarding or VNC |
+| `login` fails at once with `Target page, context or browser has been closed`, or no window appears | The browser has no display. See [Signing in without a display](#signing-in-without-a-display). Over SSH, check that you used `-X`, that an X server runs on your side and that the host has `xauth` |
+| `ModuleNotFoundError: No module named 'fcntl'` | You are on native Windows, which is not supported. Use WSL2 |
 | Playwright cannot find Chromium | Run `playwright install chromium` in the same venv |
 | Chromium exits right away with a sandbox error | Your system cannot start its sandbox (some containers or restricted user namespaces). Fix the system setting, or set `OUTLOOK_WEB_MCP_NO_SANDBOX=1` and read [Security and privacy](#security-and-privacy) first |
 | `--self-test` prints `refusing to send without --yes` | Expected: one test checks that sending is refused without `--yes`; look for `OK` at the end |
@@ -190,12 +238,14 @@ only audience, expiry and scopes. The tool does **not** encrypt anything, becaus
 
 - `mail.db` holds your mail as plain text, and the profile and `cookies.json` are a signed-in Microsoft
   session. Anyone who can read the disk or a backup of it can read your mail and act as you.
-- The realistic risks, most likely first: **anyone with root on the machine, and any program running as
-  your account (including an AI agent with a shell)**, can read these files whenever the machine is on,
-  and file permissions stop neither; then backups and copies of the data directory; then a lost or
-  stolen disk, which is the only one full-disk encryption covers.
-- So choose the machine first: run the tool only where you trust everyone who has root with your mail,
-  ideally under a dedicated account, keep the data directory out of backups, and keep less (below).
+- The realistic risks, most likely first: **anyone who administers the machine or the layer under it**
+  (root, a hypervisor or cloud host, a container host, a backup or snapshot system) and **any program
+  running as your account (including an AI agent with a shell)** can read these files whenever the machine
+  is on, and neither file permissions nor full-disk encryption stops that; then backups and snapshots that
+  copy the data directory; then a lost or stolen disk, which is the only one full-disk encryption covers.
+- So decide where to run it first: only on a machine whose administrators you trust with your mail,
+  ideally under a dedicated account. A virtual machine's snapshots and backups contain `mail.db` too, with
+  a retention you may not control. Keep the data directory out of backups, and keep less (below).
 - The data directory contains a `CACHEDIR.TAG`, so backup tools run with their cache-exclusion option
   (`tar --exclude-caches`, `restic --exclude-caches`, `borg --exclude-caches`) skip it. This is a hint for
   tools that opt in, not a guarantee: for anything else, exclude the directory yourself.
@@ -247,8 +297,9 @@ server side.
 
 ## Status
 
-Experimental, version 0.1.2. Used by one person against one Microsoft 365 tenant on Linux. A GitHub
-Actions workflow runs the tests on Python 3.10 to 3.13 and runs `ruff`, `bandit` and `pip-audit`;
+Experimental, version 0.1.3. Developed and used by one person against one Microsoft 365 tenant, mainly on
+Ubuntu; see [Where it runs](#where-it-runs) for what has and has not been tried. A GitHub Actions workflow
+runs the tests on Python 3.10 to 3.13 and runs `ruff`, `bandit` and `pip-audit`;
 dependencies have lower and upper bounds in `requirements.txt` but no lock file, and there is no
 `pyproject.toml` yet. The unit tests use a temporary data directory and no network, so they do not
 cover a real sign-in or the live API.
