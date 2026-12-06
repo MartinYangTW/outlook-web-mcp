@@ -243,6 +243,45 @@ class T(unittest.TestCase):
         oc.purge_mail(None)
         self.assertTrue(tag.exists())  # purge and logout never remove it
 
+    def test_retention_setting_is_strict_and_a_typo_never_deletes_everything(self):
+        old = os.environ.pop(oc.RETENTION_ENV, None)
+        try:
+            self.assertIsNone(oc.retention_days())  # unset: keep everything
+            os.environ[oc.RETENTION_ENV] = "  "
+            self.assertIsNone(oc.retention_days())
+            os.environ[oc.RETENTION_ENV] = "90"
+            self.assertEqual(oc.retention_days(), 90)
+            for bad in ("0", "-5", "ninety", "9.5", "1e2"):
+                os.environ[oc.RETENTION_ENV] = bad
+                with self.assertRaises(ValueError, msg=bad):
+                    oc.retention_days()
+        finally:
+            os.environ.pop(oc.RETENTION_ENV, None)
+            if old is not None:
+                os.environ[oc.RETENTION_ENV] = old
+
+    def test_retention_removes_old_mail_once_a_day_and_keeps_new(self):
+        os.environ[oc.RETENTION_ENV] = "90"
+        try:
+            con = oc.connect()
+            oc.insert(con, dict(oc.normalize(V2), received="2999-01-01T00:00:00Z"))
+            oc.insert(con, self._old_message())
+            con.commit()
+            con.close()
+            first = oc.apply_retention()
+            self.assertEqual((first["keep_days"], first["mail"]["messages"]), (90, 1))
+            con = oc.connect()
+            self.assertEqual(con.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
+            self.assertEqual(len(oc.search(con, "ancientword")), 0)
+            oc.insert(con, dict(self._old_message(), id="OLD2"))  # something old appears again within the same day
+            con.commit()
+            con.close()
+            self.assertIsNone(oc.apply_retention())  # already ran recently: no repeated work every poll
+            self.assertEqual(oc.apply_retention(force=True)["mail"]["messages"], 1)
+        finally:
+            os.environ.pop(oc.RETENTION_ENV, None)
+        self.assertIsNone(oc.apply_retention())  # not configured: nothing is ever deleted
+
     def test_requests_are_https_only(self):
         self.assertEqual(oc._https("https://outlook.office.com/x"), "https://outlook.office.com/x")
         for bad in ("http://outlook.office.com/x", "file:///etc/passwd", "ftp://x"):

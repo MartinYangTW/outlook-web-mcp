@@ -23,7 +23,7 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 HOME = Path(os.environ.get("OUTLOOK_WEB_MCP_HOME", Path.home() / ".local/share/outlook-web-mcp"))
 DB_PATH = HOME / "mail.db"
@@ -530,7 +530,8 @@ def purge_mail(keep_days: int | None = None, dry_run: bool = False) -> dict:
                         (r["rowid"], r["subject"], r["from_addr"], r["body"]))
         con.execute("DELETE FROM messages WHERE received < ?", (cutoff,))
         con.commit()
-        con.execute("VACUUM")
+        if rows:  # compacting a large database is slow, so only when something was removed
+            con.execute("VACUUM")
     con.close()
     return {"scope": f"older than {keep_days} days", "cutoff": cutoff, "messages": len(rows)}
 
@@ -555,3 +556,39 @@ def purge_attachments(keep_days: int | None = None, dry_run: bool = False) -> di
             if Path(dirpath) != root and not os.listdir(dirpath):
                 os.rmdir(dirpath)
     return {"files": len(files), "bytes": size}
+
+
+# ------------------------------------------------------------------ automatic retention
+RETENTION_ENV = "OUTLOOK_WEB_MCP_KEEP_DAYS"
+RETENTION_EVERY = 20 * 3600  # run the cleanup at most about once a day, however often poll runs
+
+
+def retention_days() -> int | None:
+    """Days of mail to keep, from OUTLOOK_WEB_MCP_KEEP_DAYS. Unset or empty means keep everything.
+    A bad value is an error, never "delete everything"."""
+    raw = os.environ.get(RETENTION_ENV, "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"{RETENTION_ENV} must be a whole number of days, 1 or more (got {raw!r})")
+    return int(raw)
+
+
+def apply_retention(force: bool = False) -> dict | None:
+    """Delete mail and saved attachments older than OUTLOOK_WEB_MCP_KEEP_DAYS. Returns None when retention is
+    off or already ran recently; otherwise what was deleted."""
+    days = retention_days()
+    if days is None:
+        return None
+    con = connect()
+    last = float(kv_get(con, "last_retention", 0) or 0)
+    if not force and time.time() - last < RETENTION_EVERY:
+        con.close()
+        return None
+    con.close()
+    result = {"keep_days": days, "mail": purge_mail(days), "attachments": purge_attachments(days)}
+    con = connect()
+    kv_set(con, "last_retention", time.time())
+    con.commit()
+    con.close()
+    return result

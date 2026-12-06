@@ -68,6 +68,11 @@ def cmd_probe(a):
 
 
 def cmd_poll(a):
+    try:
+        oc.retention_days()
+    except ValueError as e:
+        out({"ok": False, "error": str(e)})
+        return 2
     con = oc.connect()
     backend = a.backend or pick_backend(con)
     if not ensure_token(backend):
@@ -94,7 +99,12 @@ def cmd_poll(a):
     except Exception as e:
         print(f"warning: sent sync failed: {type(e).__name__}", file=sys.stderr)
     con.commit()
-    out({"ok": True, "backend": backend, "fetched": len(msgs), "new": new})
+    con.close()
+    res = {"ok": True, "backend": backend, "fetched": len(msgs), "new": new}
+    ret = oc.apply_retention()
+    if ret:
+        res["retention"] = ret
+    out(res)
     return 0
 
 
@@ -244,8 +254,12 @@ def cmd_keepalive_log(a):
 def cmd_status(a):
     con = oc.connect()
     n = con.execute("SELECT count(*) c FROM messages").fetchone()["c"]
+    try:
+        keep = oc.retention_days()
+    except ValueError as e:
+        keep = f"invalid: {e}"
     out({"messages": n, "backend": pick_backend(con), "last_received": oc.kv_get(con, "last_received"),
-         "tokens": oc.token_status()})
+         "keep_days": keep, "tokens": oc.token_status()})
     return 0
 
 

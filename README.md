@@ -64,6 +64,7 @@ $PY owm.py status    # store size and token validity
 |---|---|---|
 | `OUTLOOK_WEB_MCP_HOME` | `~/.local/share/outlook-web-mcp` | Where profile, tokens, cookies, database and attachments are kept |
 | `OUTLOOK_WEB_MCP_MAX_CHARS` | `20000` | Longest message body returned by one MCP call |
+| `OUTLOOK_WEB_MCP_KEEP_DAYS` | unset (keep everything) | Days of mail to keep. When set, `poll` deletes older mail and saved attachments about once a day. A value that is not a whole number of 1 or more is an error, never "delete everything" |
 | `OUTLOOK_WEB_MCP_NO_SANDBOX` | unset | Set to `1` to start Chromium with `--no-sandbox`; only for systems where its sandbox cannot start |
 
 Files in the data directory (the directory is `0700`):
@@ -198,7 +199,10 @@ only audience, expiry and scopes. The tool does **not** encrypt anything, becaus
 - The data directory contains a `CACHEDIR.TAG`, so backup tools run with their cache-exclusion option
   (`tar --exclude-caches`, `restic --exclude-caches`, `borg --exclude-caches`) skip it. This is a hint for
   tools that opt in, not a guarantee: for anything else, exclude the directory yourself.
-- Keep less: `owm purge --keep-days N --yes` deletes older mail, `owm purge --yes` deletes all of it and
+- Keep less automatically: set `OUTLOOK_WEB_MCP_KEEP_DAYS=90` (for example in the crontab that runs `poll`);
+  `poll` then removes older mail and attachments about once a day. 90 matches the default `backfill` window;
+  `backfill --days N` with N above your setting is cleaned up again by the next daily run.
+- Keep less by hand: `owm purge --keep-days N --yes` deletes older mail, `owm purge --yes` deletes all of it and
   your saved attachments, and `owm logout --yes` deletes the sign-in. Run `logout` before you hand the
   machine or the account to someone else.
 

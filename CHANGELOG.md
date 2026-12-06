@@ -3,6 +3,13 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 anything may change.
 
+## 0.1.3
+
+- `OUTLOOK_WEB_MCP_KEEP_DAYS` turns on automatic retention: `poll` deletes mail (with its search index
+  entries) and saved attachments older than that many days, at most about once a day. Unset keeps
+  everything. A value that is not a whole number of 1 or more is an error.
+- `status` shows `keep_days`. Compacting the database after a cleanup now only happens when something was removed.
+
 ## 0.1.2
 
 - `owm.py logout --yes` deletes the local sign-in (tokens, cookies, browser profile); `owm.py purge
