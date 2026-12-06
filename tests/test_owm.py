@@ -146,6 +146,109 @@ class T(unittest.TestCase):
             if old is not None:
                 os.environ["OUTLOOK_WEB_MCP_NO_SANDBOX"] = old
 
+    def _old_message(self):
+        return dict(oc.normalize(GRAPH), id="OLD1", received="2020-01-01T00:00:00Z",
+                    subject="ancientword subject", body="ancientword body")
+
+    def test_purge_keep_days_removes_old_mail_and_its_index_entries(self):
+        con = oc.connect()
+        oc.insert(con, oc.normalize(V2))
+        oc.insert(con, self._old_message())
+        con.commit()
+        self.assertEqual(len(oc.search(con, "ancientword")), 1)
+        con.close()
+        self.assertEqual(oc.purge_mail(30, dry_run=True)["messages"], 1)  # a dry run changes nothing
+        self.assertEqual(oc.purge_mail(30)["messages"], 1)
+        con = oc.connect()
+        self.assertEqual(len(oc.search(con, "ancientword")), 0)
+        self.assertEqual(len(oc.search(con, "kernel")), 1)  # newer mail and its index entry stay
+        self.assertEqual(con.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
+        con.close()
+
+    def test_purge_all_removes_the_database(self):
+        con = oc.connect()
+        oc.insert(con, oc.normalize(V2))
+        con.commit()
+        con.close()
+        self.assertEqual(oc.purge_mail(None, dry_run=True)["messages"], 1)
+        self.assertTrue(oc.DB_PATH.exists())
+        self.assertEqual(oc.purge_mail(None)["messages"], 1)
+        self.assertFalse(oc.DB_PATH.exists())
+
+    def test_purge_attachments_by_age_and_never_follows_symlinks(self):
+        root = oc.HOME / "attachments"
+        (root / "m1").mkdir(parents=True, exist_ok=True)
+        old, new, outside = root / "m1" / "old.pdf", root / "m1" / "new.pdf", oc.HOME / "outside.txt"
+        for p in (old, new, outside):
+            p.write_text("x")
+        os.utime(old, (1, 1))
+        (root / "link").symlink_to(outside)
+        os.utime(root / "link", (1, 1), follow_symlinks=False)
+        self.assertEqual(oc.purge_attachments(30, dry_run=True)["files"], 2)  # old.pdf and the old symlink
+        r = oc.purge_attachments(30)
+        self.assertEqual(r["files"], 2)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+        self.assertTrue(outside.exists())  # the link was removed, its target was not touched
+        oc.purge_attachments(None)
+        self.assertFalse(new.exists())
+        self.assertFalse((root / "m1").exists())  # emptied folders are removed too
+
+    def test_logout_is_a_dry_run_without_yes_and_refuses_while_keepalive_runs(self):
+        import fcntl
+        import owm
+        oc.ensure_dirs()
+        oc.save_token(jwt("https://outlook.office.com", int(time.time()) + 3600))
+        oc.COOKIES.write_text("[]")
+        oc.PROFILE.mkdir(exist_ok=True)
+        (oc.PROFILE / "Cookies").write_text("x")
+        a = type("A", (), {"yes": False})()
+        self.assertEqual(owm.cmd_logout(a), 2)  # no --yes: nothing is removed
+        self.assertTrue(oc.TOKEN_PATH.exists() and oc.COOKIES.exists() and oc.PROFILE.exists())
+        a.yes = True
+        holder = open(oc.HOME / "keepalive.lock", "a+")
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            self.assertEqual(owm.cmd_logout(a), 2)  # a keepalive browser owns the profile
+            self.assertTrue(oc.PROFILE.exists())
+        finally:
+            fcntl.flock(holder, fcntl.LOCK_UN)
+            holder.close()
+        self.assertEqual(owm.cmd_logout(a), 0)
+        self.assertFalse(oc.TOKEN_PATH.exists() or oc.COOKIES.exists() or oc.PROFILE.exists())
+
+    def test_data_directories_are_private_even_if_created_loosely(self):
+        oc.ensure_dirs()
+        for sub in ("attachments", "logs"):
+            d = oc.HOME / sub
+            d.mkdir(exist_ok=True)
+            os.chmod(d, 0o775)
+        oc.ensure_dirs()
+        for sub in ("attachments", "logs"):
+            self.assertEqual(oct((oc.HOME / sub).stat().st_mode & 0o777), "0o700")
+        self.assertEqual(oct(oc.secure_dir(oc.HOME / "new" / "deep").stat().st_mode & 0o777), "0o700")
+
+    def test_clean_untrusted_strips_invisible_text_but_keeps_real_text(self):
+        hidden = "ig\u200bnore\u202e this\U000e0041\x07"
+        self.assertEqual(oc.clean_untrusted(hidden), "ignore this")
+        self.assertEqual(oc.clean_untrusted("line1\n\tline2 \u4e2d\u6587 \U0001F600"), "line1\n\tline2 \u4e2d\u6587 \U0001F600")
+
+    def test_data_directory_is_marked_for_backup_tools_to_skip(self):
+        oc.ensure_dirs()
+        tag = oc.HOME / "CACHEDIR.TAG"
+        self.assertTrue(tag.read_text().startswith("Signature: 8a477f597d28d172789f06886806bc55"))
+        tag.write_text("custom")
+        oc.ensure_dirs()  # an existing tag is left alone
+        self.assertEqual(tag.read_text(), "custom")
+        oc.purge_mail(None)
+        self.assertTrue(tag.exists())  # purge and logout never remove it
+
+    def test_requests_are_https_only(self):
+        self.assertEqual(oc._https("https://outlook.office.com/x"), "https://outlook.office.com/x")
+        for bad in ("http://outlook.office.com/x", "file:///etc/passwd", "ftp://x"):
+            with self.assertRaises(ValueError):
+                oc._https(bad)
+
     def test_send_draft_requires_yes(self):
         import owm
         sent = []
@@ -174,6 +277,7 @@ class T(unittest.TestCase):
         self.assertEqual(names, {"mail_search", "mail_sent", "mail_recent", "mail_get", "mail_thread",
                                  "calendar_list", "mail_attachments", "mail_reply_draft", "mail_compose_draft", "status"})
         self.assertEqual(json.loads(txt)[0]["id"], "AAA1")
+        self.assertEqual(json.loads(txt)[0]["content_trust"], "untrusted_external")
 
 
 if __name__ == "__main__":

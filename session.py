@@ -176,7 +176,6 @@ def keepalive(interval: int = 30) -> int:
         return 1
     status_file = oc.HOME / "keepalive.json"
     st = {"started": time.time(), "state": "starting", "need_login_events": 0, "tokens_seen": 0, "last_token_at": None}
-    seen: dict = {}
 
     def write(state):
         st.update(state=state, checked=time.time())

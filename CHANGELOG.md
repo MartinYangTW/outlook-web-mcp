@@ -3,6 +3,21 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 anything may change.
 
+## 0.1.2
+
+- `owm.py logout --yes` deletes the local sign-in (tokens, cookies, browser profile); `owm.py purge
+  [--keep-days N] --yes` deletes stored mail (with its search index entries) and saved attachments.
+  Without `--yes` both only report what they would remove. Neither is available over MCP.
+- Mail and calendar items returned over MCP are labelled `content_trust: untrusted_external` and have
+  invisible and direction-changing characters removed; tool descriptions say the text is untrusted.
+- `attachments/` and `logs/` are created `0700`, and an existing looser folder is tightened.
+- The data directory gets a `CACHEDIR.TAG` so backup tools that honour it skip the directory.
+- Requests are refused unless they use `https`.
+- Dependency bounds in `requirements.txt` (`mcp` below 3, `playwright` below 2); development tools in
+  `requirements-dev.txt`; GitHub Actions runs tests on Python 3.10 to 3.13, `ruff`, `bandit` and
+  `pip-audit`; Dependabot is configured.
+- Remove dead code found by `ruff`.
+
 ## 0.1.1
 
 - Chromium now starts with its sandbox on. `--no-sandbox` is used only when `OUTLOOK_WEB_MCP_NO_SANDBOX=1` is set.

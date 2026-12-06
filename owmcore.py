@@ -14,6 +14,7 @@ import html
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
 import urllib.error
@@ -22,7 +23,7 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 HOME = Path(os.environ.get("OUTLOOK_WEB_MCP_HOME", Path.home() / ".local/share/outlook-web-mcp"))
 DB_PATH = HOME / "mail.db"
@@ -32,9 +33,36 @@ COOKIES = HOME / "cookies.json"
 MAX_BODY = 200_000
 
 
+def secure_dir(p: Path) -> Path:
+    """Create a directory that only the owner can use (0700), and tighten it if it already exists."""
+    p.mkdir(parents=True, exist_ok=True)
+    os.chmod(p, 0o700)
+    return p
+
+
+# Backup tools that honour CACHEDIR.TAG (tar --exclude-caches, restic --exclude-caches, borg --exclude-caches)
+# skip a directory that holds this file. It is a hint for tools that opt in, not a guarantee.
+CACHEDIR_TAG = ("Signature: 8a477f597d28d172789f06886806bc55\n"
+                "# Created by outlook-web-mcp. This directory holds sign-in data and mail that should not be backed up.\n"
+                "# See https://bford.info/cachedir/\n")
+
+
+def mark_not_for_backup(p: Path) -> None:
+    """Put a CACHEDIR.TAG in directory p (only if there is none yet)."""
+    try:
+        fd = os.open(p / "CACHEDIR.TAG", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "w") as f:
+        f.write(CACHEDIR_TAG)
+
+
 def ensure_dirs() -> None:
-    HOME.mkdir(parents=True, exist_ok=True)
-    os.chmod(HOME, 0o700)
+    secure_dir(HOME)
+    mark_not_for_backup(HOME)
+    for sub in ("attachments", "logs", "profile"):  # older versions created these with the default umask
+        if (HOME / sub).is_dir():
+            os.chmod(HOME / sub, 0o700)
 
 
 # ------------------------------------------------------------------ text
@@ -147,14 +175,21 @@ def _bearer(backend: str) -> str:
     raise AuthError(f"no valid token for {backend}")
 
 
+def _https(url: str) -> str:
+    """Every request goes to a fixed https host; refuse anything else (for example a hostile nextLink)."""
+    if not url.startswith("https://"):
+        raise ValueError("refusing a non-https URL")
+    return url
+
+
 def api_get(backend: str, path: str, params: dict | None = None, timeout: int = 30):
     base = BACKENDS[backend][0]
     url = base + path + (("?" + urllib.parse.urlencode(params, safe="$,:")) if params else "")
-    req = urllib.request.Request(url, headers={
+    req = urllib.request.Request(_https(url), headers={
         "Authorization": "Bearer " + _bearer(backend), "Accept": "application/json",
         "Prefer": 'outlook.body-content-type="text"'})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - _https() allows https only
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
@@ -164,12 +199,12 @@ def api_get(backend: str, path: str, params: dict | None = None, timeout: int = 
 
 def api_write(backend: str, method: str, path: str, payload: dict | None = None, timeout: int = 30):
     req = urllib.request.Request(
-        BACKENDS[backend][0] + path, method=method,
+        _https(BACKENDS[backend][0] + path), method=method,
         data=json.dumps(payload).encode() if payload is not None else b"",
         headers={"Authorization": "Bearer " + _bearer(backend), "Accept": "application/json",
                  "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - _https() allows https only
             body = r.read()
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
@@ -358,7 +393,7 @@ def log_keepalive_history(every: int = 1800) -> bool:
             return False
     except OSError:
         pass
-    (HOME / "logs").mkdir(parents=True, exist_ok=True)
+    secure_dir(HOME / "logs")
     with open(HOME / "logs" / "keepalive-history.log", "a") as f:
         f.write(keepalive_line() + "\n")
     mark.touch()
@@ -432,5 +467,91 @@ def search(con, query: str = "", sender: str = "", since: str = "", limit: int =
     if sender:
         where.append("(from_addr LIKE ? OR from_name LIKE ?)")
         args += [f"%{sender}%"] * 2
-    sql = "SELECT * FROM messages" + (" WHERE " + " AND ".join(where) if where else "")
+    # The WHERE fragments are fixed strings and every value is passed as a bound parameter below.
+    sql = "SELECT * FROM messages" + (" WHERE " + " AND ".join(where) if where else "")  # nosec B608
     return con.execute(sql + " ORDER BY received DESC LIMIT ?", (*args, min(limit, 100))).fetchall()
+
+
+# ------------------------------------------------------------------ untrusted text
+# Characters that are invisible or reorder text. They can hide instructions from a human reader while an
+# AI still reads them (zero-width and bidi controls, the Unicode "tag" block, C0/C1 controls except \t \n \r).
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f"
+                        "\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def clean_untrusted(text: str) -> str:
+    """Remove invisible and direction-changing characters from text that came from other people."""
+    return _INVISIBLE.sub("", text or "")
+
+
+# ------------------------------------------------------------------ data removal
+def logout_targets() -> list[Path]:
+    """Files that make up the local sign-in: tokens, cookies, the browser profile and keepalive state."""
+    return [p for p in (TOKEN_PATH, COOKIES, PROFILE, HOME / "keepalive.json") if p.exists() or p.is_symlink()]
+
+
+def remove_session_files() -> list[str]:
+    """Delete the local sign-in. Returns the names removed. The caller must make sure no browser uses the profile."""
+    removed = []
+    for p in logout_targets():
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+        removed.append(p.name)
+    return removed
+
+
+def purge_mail(keep_days: int | None = None, dry_run: bool = False) -> dict:
+    """Delete stored mail. keep_days=None removes the whole database file (including tables other tools added
+    to it); otherwise only messages received more than keep_days days ago, with their search index entries."""
+    if keep_days is None:
+        files = [p for p in (Path(str(DB_PATH) + s) for s in ("", "-wal", "-shm", "-journal")) if p.exists()]
+        count = 0
+        if DB_PATH.exists():
+            try:
+                with sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) as con:
+                    count = con.execute("SELECT count(*) FROM messages").fetchone()[0]
+            except sqlite3.Error:
+                pass
+        if not dry_run:
+            for p in files:
+                p.unlink()
+        return {"scope": "all", "messages": count, "files": [p.name for p in files]}
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not DB_PATH.exists():
+        return {"scope": f"older than {keep_days} days", "cutoff": cutoff, "messages": 0}
+    con = connect(readonly=dry_run)
+    rows = con.execute("SELECT rowid, subject, from_addr, body FROM messages WHERE received < ?", (cutoff,)).fetchall()
+    if not dry_run:
+        for r in rows:  # the index stores no text of its own, so each entry is removed with the values it was built from
+            con.execute("INSERT INTO fts(fts,rowid,subject,from_addr,body) VALUES('delete',?,?,?,?)",
+                        (r["rowid"], r["subject"], r["from_addr"], r["body"]))
+        con.execute("DELETE FROM messages WHERE received < ?", (cutoff,))
+        con.commit()
+        con.execute("VACUUM")
+    con.close()
+    return {"scope": f"older than {keep_days} days", "cutoff": cutoff, "messages": len(rows)}
+
+
+def purge_attachments(keep_days: int | None = None, dry_run: bool = False) -> dict:
+    """Delete saved attachments (all, or only files older than keep_days). Symlinks are removed, never followed."""
+    root = HOME / "attachments"
+    cutoff = None if keep_days is None else time.time() - keep_days * 86400
+    files, size = [], 0
+    if root.is_dir():
+        for dirpath, _dirs, names in os.walk(root, followlinks=False):
+            for n in names:
+                p = Path(dirpath) / n
+                st = os.lstat(p)
+                if cutoff is None or st.st_mtime < cutoff:
+                    files.append(p)
+                    size += st.st_size
+    if not dry_run:
+        for p in files:
+            p.unlink()
+        for dirpath, dirs, names in os.walk(root, topdown=False, followlinks=False):  # drop emptied folders
+            if Path(dirpath) != root and not os.listdir(dirpath):
+                os.rmdir(dirpath)
+    return {"files": len(files), "bytes": size}

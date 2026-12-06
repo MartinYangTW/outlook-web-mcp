@@ -209,6 +209,32 @@ def cmd_send_draft(a):
     return 0
 
 
+def cmd_logout(a):
+    import session
+    if session.keepalive_running():
+        out({"ok": False, "error": "a keepalive browser is running and owns the profile; stop it first"})
+        return 2
+    if not a.yes:
+        out({"ok": False, "would_remove": [p.name for p in oc.logout_targets()],
+             "error": "nothing removed; add --yes to delete the local sign-in"})
+        return 2
+    out({"ok": True, "removed": oc.remove_session_files()})
+    return 0
+
+
+def cmd_purge(a):
+    if a.keep_days is not None and a.keep_days < 0:
+        out({"ok": False, "error": "--keep-days must be 0 or more"})
+        return 2
+    if not a.yes:
+        out({"ok": False, "would_delete": {"mail": oc.purge_mail(a.keep_days, dry_run=True),
+                                           "attachments": oc.purge_attachments(a.keep_days, dry_run=True)},
+             "error": "nothing deleted; add --yes"})
+        return 2
+    out({"ok": True, "deleted": {"mail": oc.purge_mail(a.keep_days), "attachments": oc.purge_attachments(a.keep_days)}})
+    return 0
+
+
 def cmd_keepalive_log(a):
     """Print one line about the keepalive browser."""
     print(oc.keepalive_line())
@@ -230,6 +256,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("login")
     sub.add_parser("token")
+    p = sub.add_parser("logout", help="delete the local sign-in (tokens, cookies, browser profile); needs --yes")
+    p.add_argument("--yes", action="store_true")
+    p = sub.add_parser("purge", help="delete stored mail and saved attachments; --keep-days N keeps newer ones; needs --yes")
+    p.add_argument("--keep-days", type=int, default=None)
+    p.add_argument("--yes", action="store_true")
     p = sub.add_parser("keepalive")
     p.add_argument("--interval", type=int, default=30)
     sub.add_parser("probe")
@@ -295,7 +326,8 @@ def main(argv=None):
         return 0 if r["state"] == "ok" else 1
     dispatch = {"probe": cmd_probe, "poll": cmd_poll, "backfill": cmd_backfill, "calendar": cmd_calendar,
                 "reply": cmd_reply, "compose": cmd_compose, "send-draft": cmd_send_draft, "status": cmd_status,
-                "keepalive-log": cmd_keepalive_log}
+                "keepalive-log": cmd_keepalive_log,
+                "logout": cmd_logout, "purge": cmd_purge}
     if a.cmd in dispatch:
         return dispatch[a.cmd](a)
     if a.cmd in ("search", "sent", "recent", "show", "thread"):

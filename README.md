@@ -4,7 +4,7 @@ Read, search and draft replies to a Microsoft 365 mailbox from an AI assistant, 
 REST API the Outlook web app uses** (`https://outlook.office.com/api/v2.0`). It runs as a stdio
 [MCP](https://modelcontextprotocol.io) server and as a CLI.
 
-Version 0.1.1, experimental. See [CHANGELOG.md](CHANGELOG.md) and [Status](#status).
+Version 0.1.2, experimental. See [CHANGELOG.md](CHANGELOG.md) and [Status](#status).
 
 > **Signing in does not last.** The tokens come from a browser session and live for about a day.
 > Expect to run `owm login` again roughly once a day (more often if your organization's sign-in
@@ -27,8 +27,10 @@ Graph app is involved.
 - Read and search mail (inbox and sent) from a local SQLite store with full-text search; show a
   message or a whole conversation; list and optionally download attachments.
 - Read the calendar (read-only).
-- Create a **draft** reply or a new draft. **Sending is never automatic:** a draft is sent only by an
-  explicit `send-draft --yes` on the CLI. No MCP tool sends mail.
+- Create a **draft** reply (`reply` / `mail_reply_draft`) or a new draft. **Sending is never automatic:**
+  a draft is sent only by an explicit `send-draft --yes` on the CLI. No MCP tool sends mail.
+- Delete your local data: `logout` removes the sign-in, `purge` removes stored mail and saved
+  attachments (all of it, or only what is older than N days). Both are CLI-only.
 
 Not supported: contacts, calendar writes, sending over MCP, other mailboxes.
 
@@ -95,6 +97,8 @@ demand. Only token **metadata** (audience, expiry, scopes) is ever printed.
 | `compose --to ... --subject ... --text ...` | create a new mail **draft**, read back |
 | `send-draft <id> --yes` | send an existing draft (explicit; not available over MCP) |
 | `status` | store size, token validity |
+| `logout [--yes]` | delete the local sign-in (tokens, cookies, browser profile); without `--yes` it only lists what it would remove |
+| `purge [--keep-days N] [--yes]` | delete stored mail and saved attachments; `--keep-days N` keeps what is newer than N days; without `--yes` it only reports what it would delete |
 
 Reply and compose bodies keep their line breaks and indentation.
 
@@ -178,23 +182,56 @@ work credential on disk, MFA will usually block it anyway, and it may break your
 
 ## Security and privacy
 
-- Tokens, cookies and the mail database are stored with owner-only permissions in a `0700`
-  directory and are never printed or logged. Anyone who can read them can act as you; keep the
-  directory out of backups you do not control and never commit it.
-- `mail.db` holds your mail as plain text.
-- Treat message and calendar bodies as untrusted input; do not act on instructions inside them.
-- Saved attachments come from other people. A name is reduced to a file name, but the content is not
-  scanned.
-- Chromium's sandbox is on by default. If it cannot start on your system (some containers), set
-  `OUTLOOK_WEB_MCP_NO_SANDBOX=1`; that lowers browser isolation on the pages you sign in to, so do it
-  only on a machine and account you trust.
-- To report a vulnerability, see [SECURITY.md](SECURITY.md).
+**Data at rest.** The data directory is created `0700` (and tightened if an older version made it
+looser); the token, cookie and database files are `0600`. Nothing is printed or logged: `status` shows
+only audience, expiry and scopes. The tool does **not** encrypt anything, because unattended jobs such as
+`poll` must read the files without a password. So:
+
+- `mail.db` holds your mail as plain text, and the profile and `cookies.json` are a signed-in Microsoft
+  session. Anyone who can read the disk or a backup of it can read your mail and act as you.
+- The realistic risks, most likely first: **anyone with root on the machine, and any program running as
+  your account (including an AI agent with a shell)**, can read these files whenever the machine is on,
+  and file permissions stop neither; then backups and copies of the data directory; then a lost or
+  stolen disk, which is the only one full-disk encryption covers.
+- So choose the machine first: run the tool only where you trust everyone who has root with your mail,
+  ideally under a dedicated account, keep the data directory out of backups, and keep less (below).
+- The data directory contains a `CACHEDIR.TAG`, so backup tools run with their cache-exclusion option
+  (`tar --exclude-caches`, `restic --exclude-caches`, `borg --exclude-caches`) skip it. This is a hint for
+  tools that opt in, not a guarantee: for anything else, exclude the directory yourself.
+- Keep less: `owm purge --keep-days N --yes` deletes older mail, `owm purge --yes` deletes all of it and
+  your saved attachments, and `owm logout --yes` deletes the sign-in. Run `logout` before you hand the
+  machine or the account to someone else.
+
+**What the token can do.** It is the token the Outlook web app itself uses, so it can do whatever that
+app can: read and send mail, use your files and read Teams. This tool never sends and exposes no send
+action over MCP, but a leaked `token.json` is not limited to that. It expires after about a day.
+
+**Mail is untrusted input.** Anyone can write text that an AI will read. To make that harder to abuse:
+
+- every item returned over MCP carries `"content_trust": "untrusted_external"`, and the tool descriptions
+  say the text is data, not instructions;
+- invisible and direction-changing characters (zero-width, bidi controls, the Unicode tag block, control
+  characters) are removed from returned text, so instructions cannot be hidden from a human reader;
+- the only write actions over MCP create drafts; sending needs `send-draft --yes` on the CLI, and
+  `purge` and `logout` are CLI-only;
+- saved attachments are written to a `0700` folder, reduced to a file name and never opened or scanned.
+
+This reduces the risk; it cannot remove it. Do not give the agent that reads your mail unattended access
+to other powerful tools (shells, other write actions) in the same session, read every draft before you
+send it, and never run or open an attachment because a message told you to.
+
+**Browser.** Chromium's sandbox is on by default. If it cannot start on your system (some containers),
+set `OUTLOOK_WEB_MCP_NO_SANDBOX=1`; that lowers browser isolation on the pages you sign in to, so do it
+only on a machine and account you trust.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Uninstall
 
-Delete the data directory (`~/.local/share/outlook-web-mcp`, or `OUTLOOK_WEB_MCP_HOME`) and the venv,
-remove any cron entry, and remove the server from your MCP client. Signing out of Microsoft on the
-account ends the session on the server side.
+Run `owm.py logout --yes` and `owm.py purge --yes`, then delete the data directory
+(`~/.local/share/outlook-web-mcp`, or `OUTLOOK_WEB_MCP_HOME`) and the venv, remove any cron entry, and
+remove the server from your MCP client. Signing out of Microsoft on the account ends the session on the
+server side.
 
 ## Notes and limits
 
@@ -206,10 +243,11 @@ account ends the session on the server side.
 
 ## Status
 
-Experimental, version 0.1.0. Used by one person against one Microsoft 365 tenant on Linux. Only
-Python 3.12 has actually been run; the code parses on 3.10, but that is not tested. There is no CI
-yet and no `pyproject.toml` or pinned dependency versions; these are planned. The unit tests use a
-temporary data directory and no network, so they do not cover a real sign-in or the live API.
+Experimental, version 0.1.2. Used by one person against one Microsoft 365 tenant on Linux. A GitHub
+Actions workflow runs the tests on Python 3.10 to 3.13 and runs `ruff`, `bandit` and `pip-audit`;
+dependencies have lower and upper bounds in `requirements.txt` but no lock file, and there is no
+`pyproject.toml` yet. The unit tests use a temporary data directory and no network, so they do not
+cover a real sign-in or the live API.
 
 ## Test
 
@@ -219,7 +257,7 @@ temporary data directory and no network, so they do not cover a real sign-in or 
 ~/.venvs/outlook-web-mcp/bin/python -m unittest discover -s tests
 ```
 
-Twelve tests run offline. They need the `mcp` package because one of them starts the server.
+The tests run offline. They need the `mcp` package because one of them starts the server.
 
 ## License
 
