@@ -2,6 +2,9 @@ version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/"
+    # The ranges in requirements.txt are compatibility bounds. Only change one when a new release falls
+    # outside it; do not raise the lower bound just because a newer version exists.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: "weekly"
   - package-ecosystem: "github-actions"
