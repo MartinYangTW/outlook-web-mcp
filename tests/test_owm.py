@@ -117,6 +117,34 @@ class T(unittest.TestCase):
             holder.close()
         self.assertFalse(session.keepalive_running())
 
+    def test_login_lock_detection(self):
+        import fcntl
+        import session
+        oc.ensure_dirs()
+        self.assertFalse(session.login_running())
+        holder = open(oc.HOME / "login.lock", "a+")
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            self.assertTrue(session.login_running())
+            self.assertEqual(session.refresh()["state"], "login-running")  # no traceback while login is open
+            self.assertFalse(session.login()["ok"])  # a second login window is refused
+        finally:
+            fcntl.flock(holder, fcntl.LOCK_UN)
+            holder.close()
+        self.assertFalse(session.login_running())
+
+    def test_mailbox_url_includes_cloud_microsoft(self):
+        import session
+
+        class P:
+            url = ""
+        p = P()
+        for url, want in (("https://outlook.office.com/mail/", True),
+                          ("https://outlook.cloud.microsoft/mail/inbox", True),
+                          ("https://login.microsoftonline.com/common/oauth2", False)):
+            p.url = url
+            self.assertEqual(session.on_mailbox(p), want, url)
+
     def test_keepalive_history_line_and_rate_limit(self):
         oc.ensure_dirs()
         (oc.HOME / "keepalive.json").write_text(json.dumps(

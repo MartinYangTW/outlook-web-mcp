@@ -5,7 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 any
 
 ## Unreleased
 
-Documentation only.
+- `login` now recognizes the mailbox at `outlook.cloud.microsoft/mail` (Outlook on the web redirects there)
+  and closes its window a few seconds after sign-in, instead of waiting for the 10-minute timeout.
+- While a `login` window is open it holds `login.lock`: `token` (and anything that refreshes) returns
+  `state: login-running` instead of failing with a browser traceback, and a second `login` is refused.
+  If some other browser holds the profile, `token` returns `state: profile-busy`.
+
+Documentation:
 
 - New sections "Where it runs" (what works in which environment, and what the author has and has not tried)
   and "Signing in without a display" (X11 forwarding, a virtual desktop, signing in elsewhere and copying

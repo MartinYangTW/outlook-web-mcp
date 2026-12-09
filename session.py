@@ -13,6 +13,8 @@ import owmcore as oc
 OWA_URL = "https://outlook.office.com/mail/"
 LOGIN_GRACE = 20  # seconds a login page must persist before we ask the user to sign in again
 HOSTS = ("outlook.office.com", "outlook.cloud.microsoft", "outlook.office365.com", "graph.microsoft.com", "substrate.office.com")
+# Outlook on the web may redirect outlook.office.com/mail to outlook.cloud.microsoft/mail.
+MAILBOX_URLS = ("outlook.office.com/mail", "outlook.cloud.microsoft/mail", "outlook.office365.com/mail")
 
 
 def _chrome() -> str | None:
@@ -73,32 +75,46 @@ def on_login_page(page) -> bool:
     return any(h in page.url for h in ("login.microsoftonline.com", "login.live.com", "adfs", "sso."))
 
 
+def on_mailbox(page) -> bool:
+    return any(u in page.url for u in MAILBOX_URLS) and not on_login_page(page)
+
+
 def login(timeout: int = 600) -> dict:
     """Headed login: you complete MFA once; returns when the mailbox UI is reached."""
+    import fcntl
     from playwright.sync_api import sync_playwright
+    oc.ensure_dirs()
+    lock = open(oc.HOME / "login.lock", "a+")  # held while the window is open, so `token` does not collide
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return {"ok": False, "error": "another login window is already open", "tokens": []}
     seen, eps = {}, []
-    with sync_playwright() as p:
-        ctx = _ctx(p, headless=False)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        _watch(page, seen, eps)
-        page.goto(OWA_URL)
-        end = time.time() + timeout
-        while time.time() < end:
-            if "outlook.office.com/mail" in page.url and not on_login_page(page) and any(
-                    "outlook" in a for a in seen):
-                page.wait_for_timeout(5000)
-                break
-            page.wait_for_timeout(1000)
-        _save_cookies(ctx)
-        ctx.close()
+    try:
+        with sync_playwright() as p:
+            ctx = _ctx(p, headless=False)
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            _watch(page, seen, eps)
+            page.goto(OWA_URL)
+            end = time.time() + timeout
+            while time.time() < end:
+                if on_mailbox(page) and any("outlook" in a for a in seen):
+                    page.wait_for_timeout(5000)
+                    break
+                page.wait_for_timeout(1000)
+            _save_cookies(ctx)
+            ctx.close()
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
     return {"ok": any("outlook" in a for a in seen), "tokens": list(seen.values())}
 
 
-def keepalive_running() -> bool:
-    """True when a `keepalive` process holds the profile (two browsers must never share it)."""
+def _lock_held(name: str) -> bool:
     import fcntl
     try:
-        with open(oc.HOME / "keepalive.lock", "a+") as f:
+        with open(oc.HOME / name, "a+") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -109,15 +125,32 @@ def keepalive_running() -> bool:
     return False
 
 
+def keepalive_running() -> bool:
+    """True when a `keepalive` process holds the profile (two browsers must never share it)."""
+    return _lock_held("keepalive.lock")
+
+
+def login_running() -> bool:
+    """True while an `owm.py login` window holds the profile."""
+    return _lock_held("login.lock")
+
+
 def refresh(wait: int = 60, probe: bool = False) -> dict:
     """Headless: open OWA with the saved profile and capture fresh tokens."""
     if keepalive_running():
         return {"state": "keepalive-running", "tokens": []}
+    if login_running():
+        return {"state": "login-running", "tokens": []}
     from playwright.sync_api import sync_playwright
     seen, eps = {}, []
     state = "timeout"
     with sync_playwright() as p:
-        ctx = _ctx(p, headless=True)
+        try:
+            ctx = _ctx(p, headless=True)
+        except Exception as e:  # e.g. a browser not started by this tool still holds the profile
+            if "ProcessSingleton" in str(e) or "SingletonLock" in str(e):
+                return {"state": "profile-busy", "tokens": []}
+            raise
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         _watch(page, seen, eps)
         try:
