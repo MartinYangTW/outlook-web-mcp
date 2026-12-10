@@ -135,8 +135,13 @@ def login_running() -> bool:
     return _lock_held("login.lock")
 
 
-def refresh(wait: int = 60, probe: bool = False) -> dict:
-    """Headless: open OWA with the saved profile and capture fresh tokens."""
+def refresh(wait: int = 60, probe: bool = False, want: tuple = ("outlook",), extra_wait: int = 30) -> dict:
+    """Headless: open OWA with the saved profile and capture fresh tokens.
+
+    `want` names the audiences (keys of oc.KNOWN_AUDIENCES) that must be seen. `outlook` is the base: once
+    it has arrived, the others get `extra_wait` more seconds. If some never show up the state is `partial`
+    and `missing` lists them; `ok` means every wanted audience was refreshed. OWA does not call every
+    audience on every page load, so a headless run can capture `outlook` and miss `graph`."""
     if keepalive_running():
         return {"state": "keepalive-running", "tokens": []}
     if login_running():
@@ -159,12 +164,19 @@ def refresh(wait: int = 60, probe: bool = False) -> dict:
             pass
         end = time.time() + wait
         login_since = None
+        got_outlook_at = None
         picked = False
         while time.time() < end:
             if any("outlook" in a for a in seen):
-                page.wait_for_timeout(4000 if probe else 1500)
-                state = "ok"
-                break
+                missing = oc.missing_audiences(seen, want)
+                if not missing:
+                    page.wait_for_timeout(4000 if probe else 1500)
+                    state = "ok"
+                    break
+                got_outlook_at = got_outlook_at or time.time()
+                if time.time() - got_outlook_at > extra_wait:
+                    state = "partial"
+                    break
             # Silent SSO passes through login.microsoftonline.com; only a page that stays there needs a human.
             if on_login_page(page):
                 if not picked:  # "Pick an account": click the remembered account so a live session signs in silently
@@ -186,6 +198,8 @@ def refresh(wait: int = 60, probe: bool = False) -> dict:
             _save_cookies(ctx)
         ctx.close()
     out = {"state": state, "tokens": list(seen.values())}
+    if state == "partial":
+        out["missing"] = oc.missing_audiences(seen, want)
     if probe:
         out["endpoints"] = sorted(set(eps))
     return out
@@ -214,6 +228,7 @@ def keepalive(interval: int = 30) -> int:
         st.update(state=state, checked=time.time())
         out = [t for t in oc.token_status(0) if "outlook.office" in t["aud"]]
         st["outlook_expires_in"] = out[0]["expires_in"] if out else None
+        st["graph_expires_in"] = oc.audience_status(margin=0)["graph"]["expires_in"]
         tmp = status_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(st))
         os.replace(tmp, status_file)

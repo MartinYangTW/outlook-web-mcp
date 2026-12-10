@@ -259,7 +259,8 @@ def cmd_status(a):
     except ValueError as e:
         keep = f"invalid: {e}"
     out({"messages": n, "backend": pick_backend(con), "last_received": oc.kv_get(con, "last_received"),
-         "keep_days": keep, "tokens": oc.token_status()})
+         "keep_days": keep, "tokens": oc.token_status(),
+         "audiences": oc.audience_status()})
     return 0
 
 
@@ -269,7 +270,11 @@ def main(argv=None):
     ap.add_argument("--version", action="version", version=f"outlook-web-mcp {oc.__version__}")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("login")
-    sub.add_parser("token")
+    p = sub.add_parser("token", help="refresh tokens headless; --aud picks which audiences must come back")
+    p.add_argument("--aud", choices=["outlook", "graph", "all"], default="outlook",
+                   help="outlook (mail, default), graph (Teams, used by teams-web-mcp) or all")
+    p = sub.add_parser("token-check", help="exit 1 if a wanted audience has no valid token (for cron; refreshes nothing)")
+    p.add_argument("--aud", choices=["outlook", "graph", "all"], default="all")
     p = sub.add_parser("logout", help="delete the local sign-in (tokens, cookies, browser profile); needs --yes")
     p.add_argument("--yes", action="store_true")
     p = sub.add_parser("purge", help="delete stored mail and saved attachments; --keep-days N keeps newer ones; needs --yes")
@@ -335,9 +340,17 @@ def main(argv=None):
         return session.keepalive(a.interval)
     if a.cmd == "token":
         import session
-        r = session.refresh()
+        want = tuple(oc.KNOWN_AUDIENCES) if a.aud == "all" else (a.aud,)
+        r = session.refresh(want=want)
+        r["audiences"] = oc.audience_status()  # every known audience, not only what this run captured
         out(r)
         return 0 if r["state"] == "ok" else 1
+    if a.cmd == "token-check":
+        want = list(oc.KNOWN_AUDIENCES) if a.aud == "all" else [a.aud]
+        st = oc.audience_status()
+        bad = [w for w in want if not st[w]["valid"]]
+        out({"ok": not bad, "invalid": bad, "audiences": st})
+        return 1 if bad else 0
     dispatch = {"probe": cmd_probe, "poll": cmd_poll, "backfill": cmd_backfill, "calendar": cmd_calendar,
                 "reply": cmd_reply, "compose": cmd_compose, "send-draft": cmd_send_draft, "status": cmd_status,
                 "keepalive-log": cmd_keepalive_log,

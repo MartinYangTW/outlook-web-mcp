@@ -156,7 +156,7 @@ def status() -> str:
     """Store size, selected backend, token validity (no secrets)."""
     con = oc.connect(readonly=True)
     return json.dumps({"messages": con.execute("SELECT count(*) FROM messages").fetchone()[0],
-                       "backend": oc.kv_get(con, "backend", ""), "tokens": oc.token_status()}, ensure_ascii=False)
+                       "backend": oc.kv_get(con, "backend", ""), "tokens": oc.token_status(), "audiences": oc.audience_status()}, ensure_ascii=False)
 
 
 if __name__ == "__main__":

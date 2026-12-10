@@ -193,6 +193,23 @@ Files in the data directory (the directory is `0700`):
 | `mail.db` (`0600`) | Your mail, as plain text | Yes, private data |
 | `attachments/` | Attachments you saved | Depends on the mail |
 
+### `token.json` contract (shared with teams-web-mcp)
+
+One sign-in serves several tools. `token.json` is `{audience: {"token": jwt, "exp": unix seconds, "scp": scopes}}`.
+**This tool is its only writer**; [teams-web-mcp](https://github.com/MartinYangTW/teams-web-mcp) and any other
+reader only read it. Each audience expires on its own, so a valid mail token says nothing about the others:
+
+| Name | Audience contains | Used by |
+|---|---|---|
+| `outlook` | `outlook.office` | mail and calendar here |
+| `graph` | `graph.microsoft` | Teams chats and people lookup (teams-web-mcp) |
+
+`owm status` lists them under `audiences` (`expires_in`, `valid`). Headless `owm token` may capture
+`outlook` and miss `graph`, because Outlook on the web does not call every audience on every page load; a
+`keepalive` browser stays open and sees both. Use `owm token --aud graph` (or `--aud all`): it waits up to
+30 s more after `outlook` arrives and returns `state: partial` with `missing: ["graph"]` if the other never
+shows up.
+
 ## How auth works
 
 The Outlook web app signs in with your tenant's normal flow (including MFA and conditional
@@ -205,7 +222,8 @@ demand. Only token **metadata** (audience, expiry, scopes) is ever printed.
 
 | command | purpose |
 |---|---|
-| `login` / `token` / `probe` | sign in; refresh tokens; detect the working backend |
+| `login` / `token [--aud outlook\|graph\|all]` / `probe` | sign in; refresh tokens (`--aud` picks which audiences must come back); detect the working backend |
+| `token-check [--aud outlook\|graph\|all]` | refresh nothing; exit 1 if a wanted audience has no valid token (for a cron job that notifies) |
 | `poll` | fetch new inbox + sent mail into the local store |
 | `backfill --days N` | store older mail (paged) |
 | `search [q] --sender --since --folder --to` / `sent` / `recent` / `show <id>` / `thread <id>` | query the local store (JSON) |
@@ -292,6 +310,7 @@ work credential on disk, MFA will usually block it anyway, and it may break your
 | Symptom | What to do |
 |---|---|
 | `no valid token for outlook` | The token expired. Run `owm token`; if it reports `need-login`, run `owm login` |
+| `owm token --aud graph` returns `state: partial` | `outlook` was refreshed but `graph` was not seen headless. Start `owm keepalive` (it sees both), or run it again |
 | `owm token` or `probe` reports `need-login` | The sign-in session ended. Run `owm login` again |
 | `state: keepalive-running` | A `keepalive` browser owns the profile. Use it, or stop it before `token` or `probe` |
 | `HTTP 401` or `403 (token may lack the needed scope)` | Run `owm probe` to see which backend answers; the `graph` token often lacks `Mail.*` and `outlook` is then selected |

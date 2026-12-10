@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 any
 
 ## Unreleased
 
+- `token.json` is now a documented contract with teams-web-mcp (one sign-in, this tool the only writer).
+  `owm token --aud outlook|graph|all` states which audiences must be refreshed; `refresh()` takes `want`
+  and returns `state: partial` plus `missing` instead of a plain ok when a wanted audience never arrived.
+  `status` (CLI and MCP) shows `audiences` with the validity of `outlook` and `graph` separately, and the
+  keepalive status file and history line carry `graph_expires_in` / `graph_left_h`.
+- `owm token-check [--aud ...]` exits 1 when a wanted audience has no valid token, so a cron job can notify.
+
 - `login` now recognizes the mailbox at `outlook.cloud.microsoft/mail` (Outlook on the web redirects there)
   and closes its window a few seconds after sign-in, instead of waiting for the 10-minute timeout.
 - While a `login` window is open it holds `login.lock`: `token` (and anything that refreshes) returns

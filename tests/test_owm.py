@@ -39,6 +39,7 @@ class T(unittest.TestCase):
     def setUp(self):
         for suffix in ("", "-journal", "-wal", "-shm"):
             Path(str(oc.DB_PATH) + suffix).unlink(missing_ok=True)
+        oc.TOKEN_PATH.unlink(missing_ok=True)  # tokens must not leak from one test into the next
 
     def test_html_text(self):
         t = oc.html_to_text(V2["Body"]["Content"])
@@ -158,6 +159,46 @@ class T(unittest.TestCase):
         self.assertTrue(oc.log_keepalive_history())
         self.assertFalse(oc.log_keepalive_history())  # at most once per window
         self.assertEqual(len((oc.HOME / "logs" / "keepalive-history.log").read_text().splitlines()), 1)
+
+    def test_audience_status_reports_each_audience_on_its_own(self):
+        now = time.time()
+        oc.ensure_dirs()
+        oc.TOKEN_PATH.write_text(json.dumps({
+            "https://outlook.office.com": {"token": "x", "exp": now + 3600, "scp": ""},
+            "https://graph.microsoft.com": {"token": "y", "exp": now - 600, "scp": ""}}))
+        st = oc.audience_status(now)
+        self.assertTrue(st["outlook"]["valid"])
+        self.assertFalse(st["graph"]["valid"])
+        self.assertEqual(st["graph"]["expires_in"], -600)
+        oc.TOKEN_PATH.write_text("{}")
+        self.assertEqual(oc.audience_status(now)["graph"], {"expires_in": None, "valid": False})
+
+    def test_missing_audiences_names_what_was_not_seen(self):
+        seen = {"https://outlook.office.com": {}}
+        self.assertEqual(oc.missing_audiences(seen, ("outlook",)), [])
+        self.assertEqual(oc.missing_audiences(seen, ("outlook", "graph")), ["graph"])
+        self.assertEqual(oc.missing_audiences({}, ("outlook", "graph")), ["outlook", "graph"])
+
+    def test_token_check_fails_when_a_wanted_audience_is_not_valid(self):
+        import contextlib
+        import io
+        import owm
+        now = time.time()
+        oc.ensure_dirs()
+        oc.TOKEN_PATH.write_text(json.dumps({
+            "https://outlook.office.com": {"token": "x", "exp": now + 3600, "scp": ""},
+            "https://graph.microsoft.com": {"token": "y", "exp": now - 5, "scp": ""}}))
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            self.assertEqual(owm.main(["token-check", "--aud", "all"]), 1)
+            self.assertEqual(owm.main(["token-check", "--aud", "outlook"]), 0)
+        self.assertIn('"invalid": [\n    "graph"', buf.getvalue())
+
+    def test_keepalive_history_line_includes_graph(self):
+        oc.ensure_dirs()
+        (oc.HOME / "keepalive.json").write_text(json.dumps(
+            {"started": time.time() - 3600, "checked": time.time(), "state": "ok", "need_login_events": 0,
+             "tokens_seen": 1, "outlook_expires_in": 7200, "graph_expires_in": -3600}))
+        self.assertIn("graph_left_h=-1.0", oc.keepalive_line())
 
     def test_browser_sandbox_is_on_unless_opted_out(self):
         import session
