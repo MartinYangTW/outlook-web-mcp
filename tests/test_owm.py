@@ -200,6 +200,22 @@ class T(unittest.TestCase):
              "tokens_seen": 1, "outlook_expires_in": 7200, "graph_expires_in": -3600}))
         self.assertIn("graph_left_h=-1.0", oc.keepalive_line())
 
+    def test_browser_launch_asks_for_the_sandbox(self):
+        import session
+        from unittest import mock
+        old = os.environ.pop("OUTLOOK_WEB_MCP_NO_SANDBOX", None)
+        try:
+            for value, wanted in ((None, True), ("1", False)):
+                if value:
+                    os.environ["OUTLOOK_WEB_MCP_NO_SANDBOX"] = value
+                p = mock.MagicMock()
+                session._ctx(p, headless=True)
+                self.assertIs(p.chromium.launch_persistent_context.call_args.kwargs["chromium_sandbox"], wanted)
+        finally:
+            os.environ.pop("OUTLOOK_WEB_MCP_NO_SANDBOX", None)
+            if old is not None:
+                os.environ["OUTLOOK_WEB_MCP_NO_SANDBOX"] = old
+
     def test_browser_sandbox_is_on_unless_opted_out(self):
         import session
         old = os.environ.pop("OUTLOOK_WEB_MCP_NO_SANDBOX", None)

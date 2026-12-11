@@ -33,9 +33,11 @@ def _browser_args() -> list[str]:
 
 def _ctx(p, headless: bool):
     oc.ensure_dirs()
+    args = _browser_args()
+    # Playwright adds --no-sandbox by itself unless chromium_sandbox is True.
     ctx = p.chromium.launch_persistent_context(
-        str(oc.PROFILE), headless=headless, args=_browser_args(), executable_path=_chrome(),
-        viewport={"width": 1280, "height": 900})
+        str(oc.PROFILE), headless=headless, args=args, executable_path=_chrome(),
+        chromium_sandbox="--no-sandbox" not in args, viewport={"width": 1280, "height": 900})
     try:  # session cookies die with the browser, so restore the ones we saved last time
         ctx.add_cookies(json.loads(oc.COOKIES.read_text()))
     except Exception:

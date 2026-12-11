@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 any
 
 ## Unreleased
 
+- Fix: Chromium's sandbox was in fact off, because Playwright adds `--no-sandbox` unless it is asked for the
+  sandbox. It is now requested (`OUTLOOK_WEB_MCP_NO_SANDBOX=1` still turns it off).
 - `token.json` is now a documented contract with teams-web-mcp (one sign-in, this tool the only writer).
   `owm token --aud outlook|graph|all` states which audiences must be refreshed; `refresh()` takes `want`
   and returns `state: partial` plus `missing` instead of a plain ok when a wanted audience never arrived.
