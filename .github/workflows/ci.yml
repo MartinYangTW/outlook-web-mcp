@@ -39,5 +39,5 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: bandit -r owm.py owmcore.py server.py session.py -ll
+      - run: bandit -r owm.py owmcore.py server.py session.py authstore.py sessioncli.py -ll
       - run: pip-audit -r requirements.txt

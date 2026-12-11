@@ -281,25 +281,25 @@ class T(unittest.TestCase):
 
     def test_logout_is_a_dry_run_without_yes_and_refuses_while_keepalive_runs(self):
         import fcntl
-        import owm
+        import sessioncli
         oc.ensure_dirs()
         oc.save_token(jwt("https://outlook.office.com", int(time.time()) + 3600))
         oc.COOKIES.write_text("[]")
         oc.PROFILE.mkdir(exist_ok=True)
         (oc.PROFILE / "Cookies").write_text("x")
-        a = type("A", (), {"yes": False})()
-        self.assertEqual(owm.cmd_logout(a), 2)  # no --yes: nothing is removed
+        a = type("A", (), {"cmd": "logout", "yes": False})()
+        self.assertEqual(sessioncli.run(a), 2)  # no --yes: nothing is removed
         self.assertTrue(oc.TOKEN_PATH.exists() and oc.COOKIES.exists() and oc.PROFILE.exists())
         a.yes = True
         holder = open(oc.HOME / "keepalive.lock", "a+")
         fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            self.assertEqual(owm.cmd_logout(a), 2)  # a keepalive browser owns the profile
+            self.assertEqual(sessioncli.run(a), 2)  # a keepalive browser owns the profile
             self.assertTrue(oc.PROFILE.exists())
         finally:
             fcntl.flock(holder, fcntl.LOCK_UN)
             holder.close()
-        self.assertEqual(owm.cmd_logout(a), 0)
+        self.assertEqual(sessioncli.run(a), 0)
         self.assertFalse(oc.TOKEN_PATH.exists() or oc.COOKIES.exists() or oc.PROFILE.exists())
 
     def test_data_directories_are_private_even_if_created_loosely(self):
@@ -402,6 +402,16 @@ class T(unittest.TestCase):
                                  "calendar_list", "mail_attachments", "mail_reply_draft", "mail_compose_draft", "status"})
         self.assertEqual(json.loads(txt)[0]["id"], "AAA1")
         self.assertEqual(json.loads(txt)[0]["content_trust"], "untrusted_external")
+
+
+class SharedFiles(unittest.TestCase):
+    def test_shared_sign_in_files_match_the_other_repository(self):
+        here = Path(__file__).resolve().parents[1]
+        other = here.parent / "teams-web-mcp"
+        if not (other / "authstore.py").is_file():
+            self.skipTest("teams-web-mcp is not checked out next to this repository")
+        for name in ("authstore.py", "session.py", "sessioncli.py"):
+            self.assertEqual((here / name).read_text(), (other / name).read_text(), name)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import json
 import os
 import time
 
-import owmcore as oc
+import authstore as oc
 
 OWA_URL = "https://outlook.office.com/mail/"
 LOGIN_GRACE = 20  # seconds a login page must persist before we ask the user to sign in again

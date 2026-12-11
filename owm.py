@@ -22,6 +22,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 import owmcore as oc
+import sessioncli  # noqa: E402
 
 
 def out(o):
@@ -219,19 +220,6 @@ def cmd_send_draft(a):
     return 0
 
 
-def cmd_logout(a):
-    import session
-    if session.keepalive_running():
-        out({"ok": False, "error": "a keepalive browser is running and owns the profile; stop it first"})
-        return 2
-    if not a.yes:
-        out({"ok": False, "would_remove": [p.name for p in oc.logout_targets()],
-             "error": "nothing removed; add --yes to delete the local sign-in"})
-        return 2
-    out({"ok": True, "removed": oc.remove_session_files()})
-    return 0
-
-
 def cmd_purge(a):
     if a.keep_days is not None and a.keep_days < 0:
         out({"ok": False, "error": "--keep-days must be 0 or more"})
@@ -242,12 +230,6 @@ def cmd_purge(a):
              "error": "nothing deleted; add --yes"})
         return 2
     out({"ok": True, "deleted": {"mail": oc.purge_mail(a.keep_days), "attachments": oc.purge_attachments(a.keep_days)}})
-    return 0
-
-
-def cmd_keepalive_log(a):
-    """Print one line about the keepalive browser."""
-    print(oc.keepalive_line())
     return 0
 
 
@@ -269,19 +251,10 @@ def main(argv=None):
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--version", action="version", version=f"outlook-web-mcp {oc.__version__}")
     sub = ap.add_subparsers(dest="cmd")
-    sub.add_parser("login")
-    p = sub.add_parser("token", help="refresh tokens headless; --aud picks which audiences must come back")
-    p.add_argument("--aud", choices=["outlook", "graph", "all"], default="outlook",
-                   help="outlook (mail, default), graph (Teams, used by teams-web-mcp) or all")
-    p = sub.add_parser("token-check", help="exit 1 if a wanted audience has no valid token (for cron; refreshes nothing)")
-    p.add_argument("--aud", choices=["outlook", "graph", "all"], default="all")
-    p = sub.add_parser("logout", help="delete the local sign-in (tokens, cookies, browser profile); needs --yes")
-    p.add_argument("--yes", action="store_true")
+    sessioncli.add_parsers(sub)
     p = sub.add_parser("purge", help="delete stored mail and saved attachments; --keep-days N keeps newer ones; needs --yes")
     p.add_argument("--keep-days", type=int, default=None)
     p.add_argument("--yes", action="store_true")
-    p = sub.add_parser("keepalive")
-    p.add_argument("--interval", type=int, default=30)
     sub.add_parser("probe")
     p = sub.add_parser("poll")
     p.add_argument("--backend", choices=list(oc.BACKENDS))
@@ -324,37 +297,16 @@ def main(argv=None):
     p.add_argument("draft_id")
     p.add_argument("--yes", action="store_true")
     sub.add_parser("status")
-    sub.add_parser("keepalive-log")
     a = ap.parse_args(argv)
     if a.self_test:
         import subprocess
         return subprocess.run([sys.executable, "-m", "unittest", "discover", "-s",
                                str(oc.Path(__file__).parent / "tests")]).returncode
-    if a.cmd == "login":
-        import session
-        r = session.login()
-        out(r)
-        return 0 if r["ok"] else 1
-    if a.cmd == "keepalive":
-        import session
-        return session.keepalive(a.interval)
-    if a.cmd == "token":
-        import session
-        want = tuple(oc.KNOWN_AUDIENCES) if a.aud == "all" else (a.aud,)
-        r = session.refresh(want=want)
-        r["audiences"] = oc.audience_status()  # every known audience, not only what this run captured
-        out(r)
-        return 0 if r["state"] == "ok" else 1
-    if a.cmd == "token-check":
-        want = list(oc.KNOWN_AUDIENCES) if a.aud == "all" else [a.aud]
-        st = oc.audience_status()
-        bad = [w for w in want if not st[w]["valid"]]
-        out({"ok": not bad, "invalid": bad, "audiences": st})
-        return 1 if bad else 0
+    if a.cmd in sessioncli.COMMANDS:
+        return sessioncli.run(a)
     dispatch = {"probe": cmd_probe, "poll": cmd_poll, "backfill": cmd_backfill, "calendar": cmd_calendar,
                 "reply": cmd_reply, "compose": cmd_compose, "send-draft": cmd_send_draft, "status": cmd_status,
-                "keepalive-log": cmd_keepalive_log,
-                "logout": cmd_logout, "purge": cmd_purge}
+                "purge": cmd_purge}
     if a.cmd in dispatch:
         return dispatch[a.cmd](a)
     if a.cmd in ("search", "sent", "recent", "show", "thread"):

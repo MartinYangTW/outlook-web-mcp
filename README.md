@@ -196,8 +196,8 @@ Files in the data directory (the directory is `0700`):
 ### `token.json` contract (shared with teams-web-mcp)
 
 One sign-in serves several tools. `token.json` is `{audience: {"token": jwt, "exp": unix seconds, "scp": scopes}}`.
-**This tool is its only writer**; [teams-web-mcp](https://github.com/MartinYangTW/teams-web-mcp) and any other
-reader only read it. Each audience expires on its own, so a valid mail token says nothing about the others:
+It is written only by the sign-in code (`session.py`), which this project shares with
+[teams-web-mcp](https://github.com/MartinYangTW/teams-web-mcp); other readers only read it. Each audience expires on its own, so a valid mail token says nothing about the others:
 
 | Name | Audience contains | Used by |
 |---|---|---|
@@ -209,6 +209,13 @@ reader only read it. Each audience expires on its own, so a valid mail token say
 `keepalive` browser stays open and sees both. Use `owm token --aud graph` (or `--aud all`): it waits up to
 30 s more after `outlook` arrives and returns `state: partial` with `missing: ["graph"]` if the other never
 shows up.
+
+### Using it together with teams-web-mcp
+
+Each of the two tools works on its own. When both are installed they share one sign-in in
+`$OUTLOOK_WEB_MCP_HOME`: sign in with either, and one `keepalive` serves both. **`logout` in either tool signs
+out both.** The shared files are `authstore.py`, `session.py` and `sessioncli.py`, identical in both
+repositories. teams-web-mcp only reads Teams; it never posts.
 
 ## How auth works
 

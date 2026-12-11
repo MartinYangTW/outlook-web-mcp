@@ -38,7 +38,7 @@ RUN pip install -r requirements.txt \
  && chmod -R a+rX /opt/pw \
  && rm -rf /var/lib/apt/lists/*
 
-COPY owm.py owmcore.py server.py session.py LICENSE /app/
+COPY owm.py owmcore.py server.py session.py authstore.py sessioncli.py LICENSE /app/
 COPY docker/entrypoint.sh /app/entrypoint.sh
 RUN chmod 0755 /app/entrypoint.sh \
  && useradd --create-home --uid 1000 --shell /usr/sbin/nologin owm \

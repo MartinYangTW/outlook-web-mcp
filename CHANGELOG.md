@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0 any
 
 - Fix: Chromium's sandbox was in fact off, because Playwright adds `--no-sandbox` unless it is asked for the
   sandbox. It is now requested (`OUTLOOK_WEB_MCP_NO_SANDBOX=1` still turns it off).
+- The sign-in store and sign-in commands moved to `authstore.py` and `sessioncli.py`, shared with
+  teams-web-mcp, which can now sign in by itself. `logout` says that it signs out both.
 - `token.json` is now a documented contract with teams-web-mcp (one sign-in, this tool the only writer).
   `owm token --aud outlook|graph|all` states which audiences must be refreshed; `refresh()` takes `want`
   and returns `state: partial` plus `missing` instead of a plain ok when a wanted audience never arrived.
